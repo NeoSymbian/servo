@@ -6,7 +6,7 @@ use std::error::Error as StdError;
 use std::path::Path;
 
 use libc::ENOSPC;
-use rusqlite::{Error as RusqliteError, ffi};
+use rusqlite::{Connection, Error as RusqliteError, ffi};
 
 /// The path to hand SQLite for a database file at `path`.
 ///
@@ -23,6 +23,24 @@ pub(crate) fn sqlite_path(path: &Path) -> &Path {
         }
     }
     path
+}
+
+/// Opens the database file at `path` for a store that keeps a single connection to it.
+///
+/// NeoSymbian: P.I.P.S. has no read locks (F_SETLK with F_RDLCK fails) and no inode numbers
+/// (st_ino is 0), so the default "unix" VFS fails on its first shared lock; "unix-none" takes no
+/// locks and keeps no per-inode state. shortcut: safe only with one connection per file (client
+/// and web storage; IndexedDB's several connections stay on "unix" and fail), a Symbian VFS or
+/// P.I.P.S. read locks + inode numbers would let IndexedDB in.
+pub(crate) fn open_single(path: &Path) -> rusqlite::Result<Connection> {
+    #[cfg(target_os = "symbian")]
+    return Connection::open_with_flags_and_vfs(
+        sqlite_path(path),
+        rusqlite::OpenFlags::default(),
+        c"unix-none",
+    );
+    #[cfg(not(target_os = "symbian"))]
+    Connection::open(path)
 }
 
 // These pragmas need to be set once
