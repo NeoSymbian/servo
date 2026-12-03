@@ -12,8 +12,8 @@ use rusqlite::{Error as RusqliteError, ffi};
 ///
 /// NeoSymbian: the bundled SQLite is the Unix VFS over P.I.P.S., which takes a drive path "C:/x"
 /// as relative to the working directory, so the drive letter goes. shortcut: P.I.P.S. resolves
-/// '/...' against the current drive (C: for NEOWEBE, which runs from C:); a drive-letter-aware
-/// SQLite VFS would be the real fix.
+/// '/...' against the current drive (C: for NEOWEBE, which makes its C: profile its working
+/// directory; else the launch drive); a drive-letter-aware SQLite VFS would be the real fix.
 pub(crate) fn sqlite_path(path: &Path) -> &Path {
     #[cfg(target_os = "symbian")]
     if let Some(s) = path.to_str() {
