@@ -34,13 +34,24 @@ pub(crate) fn sqlite_path(path: &Path) -> &Path {
 /// numbers would be the real fix.
 pub(crate) fn open_single(path: &Path) -> rusqlite::Result<Connection> {
     #[cfg(target_os = "symbian")]
-    return Connection::open_with_flags_and_vfs(
+    return truncate_journal(Connection::open_with_flags_and_vfs(
         sqlite_path(path),
         rusqlite::OpenFlags::default(),
         c"unix-none",
-    );
+    )?);
     #[cfg(not(target_os = "symbian"))]
     Connection::open(path)
+}
+
+/// NeoSymbian: SQLite's default rollback journal is deleted after every transaction, and that
+/// unlink fails now and then over P.I.P.S. (SQLITE_IOERR_DELETE, seen on the Pixel); a journal
+/// truncated to zero instead is as safe and never deleted. Not persistent: set per connection.
+#[cfg(target_os = "symbian")]
+fn truncate_journal(connection: Connection) -> rusqlite::Result<Connection> {
+    connection.pragma_update_and_check(None, "journal_mode", "TRUNCATE", |row| {
+        row.get::<_, String>(0)
+    })?;
+    Ok(connection)
 }
 
 /// Opens the database file at `path` for a store that opens several connections to it (IndexedDB:
@@ -60,7 +71,7 @@ pub(crate) fn open_shared(path: &Path) -> rusqlite::Result<Connection> {
             c"unix-dotfile",
         )?;
         connection.busy_timeout(std::time::Duration::from_secs(10))?;
-        return Ok(connection);
+        return truncate_journal(connection);
     }
     #[cfg(not(target_os = "symbian"))]
     Connection::open(path)
@@ -80,10 +91,11 @@ pub(crate) fn clear_stale_lock(path: &Path) {
 }
 
 // These pragmas need to be set once
-// NeoSymbian: no WAL (its -shm needs the "unix" VFS's shared memory and inode state).
+// NeoSymbian: no WAL (its -shm needs the "unix" VFS's shared memory and inode state); the
+// openers already set TRUNCATE ([`truncate_journal`]).
 #[cfg(target_os = "symbian")]
 pub const DB_INIT_PRAGMAS: [&str; 2] =
-    ["PRAGMA journal_mode = DELETE;", "PRAGMA encoding = 'UTF-16';"];
+    ["PRAGMA journal_mode = TRUNCATE;", "PRAGMA encoding = 'UTF-16';"];
 #[cfg(not(target_os = "symbian"))]
 pub const DB_INIT_PRAGMAS: [&str; 2] =
     ["PRAGMA journal_mode = WAL;", "PRAGMA encoding = 'UTF-16';"];
