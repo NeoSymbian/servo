@@ -17,6 +17,8 @@ use storage_traits::client_storage::{
 };
 use uuid::Uuid;
 
+use crate::shared::open_single;
+
 /// <https://storage.spec.whatwg.org/#storage-quota>
 /// The storage quota of a storage shelf is an implementation-defined conservative estimate of the
 /// total amount of byttes it can hold. We use 10 GiB per shelf, matching Firefox's documented
@@ -60,7 +62,7 @@ struct SqliteEngine {
 impl SqliteEngine {
     fn new(base_dir: PathBuf) -> rusqlite::Result<Self> {
         let db_path = base_dir.join("reg.sqlite");
-        let connection = Connection::open(db_path)?;
+        let connection = open_single(&db_path)?;
         Self::init(&connection)?;
         Ok(SqliteEngine {
             connection,

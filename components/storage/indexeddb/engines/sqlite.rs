@@ -18,7 +18,7 @@ use storage_traits::indexeddb::{
 
 use crate::indexeddb::IndexedDBDescription;
 use crate::indexeddb::engines::{KvsEngine, KvsTransaction};
-use crate::shared::{DB_INIT_PRAGMAS, DB_PRAGMAS};
+use crate::shared::{DB_INIT_PRAGMAS, DB_PRAGMAS, clear_stale_lock, open_shared};
 
 mod create;
 mod database_model;
@@ -111,7 +111,8 @@ impl SqliteEngine {
     }
 
     fn init_db(path: &Path, db_info: &IndexedDBDescription) -> Result<Connection, Error> {
-        let connection = Connection::open(path)?;
+        clear_stale_lock(path);
+        let connection = open_shared(path)?;
         if connection.table_exists(None, "database")? {
             // Database already exists, no need to initialize
             return Ok(connection);
@@ -499,7 +500,7 @@ impl KvsEngine for SqliteEngine {
         };
         let path = self.db_path.clone();
         spawning_pool.spawn(move || {
-            let connection = match Connection::open(path) {
+            let connection = match open_shared(&path) {
                 Ok(connection) => connection,
                 Err(error) => {
                     for request in transaction.requests {

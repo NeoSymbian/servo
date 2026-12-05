@@ -9,7 +9,9 @@ use log::error;
 use rusqlite::Connection;
 use servo_base::threadpool::ThreadPool;
 
-use crate::shared::{DB_IN_MEMORY_INIT_PRAGMAS, DB_IN_MEMORY_PRAGMAS, DB_INIT_PRAGMAS, DB_PRAGMAS};
+use crate::shared::{
+    DB_IN_MEMORY_INIT_PRAGMAS, DB_IN_MEMORY_PRAGMAS, DB_INIT_PRAGMAS, DB_PRAGMAS, open_single,
+};
 use crate::webstorage::OriginEntry;
 use crate::webstorage::engines::WebStorageEngine;
 
@@ -34,7 +36,7 @@ impl SqliteEngine {
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let conn = Connection::open(path)?;
+            let conn = open_single(path)?;
             for pragma in DB_INIT_PRAGMAS.iter() {
                 let _ = conn.execute(pragma, []);
             }
