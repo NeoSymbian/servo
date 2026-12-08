@@ -11,7 +11,12 @@ pub(crate) mod mediametadata;
 pub(crate) mod mediaquerylist;
 pub(crate) mod mediaquerylistevent;
 pub(crate) mod mediasession;
+// NeoSymbian: Media Source Extensions (WB7b).
+pub(crate) mod mediasource;
 pub(crate) mod mediastream;
 pub(crate) mod mediastreamtrack;
+// NeoSymbian: Media Source Extensions (WB7b).
+pub(crate) mod sourcebuffer;
+pub(crate) mod sourcebufferlist;
 pub(crate) mod videotrack;
 pub(crate) mod videotracklist;

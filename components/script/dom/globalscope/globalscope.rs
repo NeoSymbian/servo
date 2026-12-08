@@ -121,6 +121,7 @@ use crate::dom::globalscope::listeners::{
     MessageListener, MessagePortState,
 };
 use crate::dom::idbfactory::IDBFactory;
+use crate::dom::mediasource::MediaSource;
 use crate::dom::messageport::MessagePort;
 use crate::dom::paintworkletglobalscope::PaintWorkletGlobalScope;
 use crate::dom::performance::performance::Performance;
@@ -198,6 +199,9 @@ pub(crate) struct GlobalScope {
 
     /// <https://w3c.github.io/ServiceWorker/#environment-settings-object-service-worker-object-map>
     worker_map: DomRefCell<HashMapTracedValues<ServiceWorkerId, Dom<ServiceWorker>, FxBuildHasher>>,
+
+    /// NeoSymbian (WB7b): MediaSource object URLs, <https://w3c.github.io/media-source/#dom-url-createobjecturl>.
+    media_source_urls: DomRefCell<HashMapTracedValues<String, Dom<MediaSource>>>,
 
     /// Timers (milliseconds) used by the Console API.
     console_timers: DomRefCell<HashMap<TracedDOMString, Instant>>,
@@ -415,6 +419,7 @@ impl GlobalScope {
             registration_map: DomRefCell::new(HashMapTracedValues::new_fx()),
             indexeddb: Default::default(),
             worker_map: DomRefCell::new(HashMapTracedValues::new_fx()),
+            media_source_urls: Default::default(),
             console_timers: DomRefCell::new(Default::default()),
             #[cfg(feature = "devtools")]
             devtools_chan,
@@ -488,6 +493,28 @@ impl GlobalScope {
         } else {
             unreachable!("Unsupported global type retrieving font context")
         }
+    }
+
+    /// NeoSymbian (WB7b): registers a MediaSource object URL.
+    pub(crate) fn register_media_source_url(&self, url: String, media_source: &MediaSource) {
+        self.media_source_urls
+            .borrow_mut()
+            .0
+            .insert(url, Dom::from_ref(media_source));
+    }
+
+    /// NeoSymbian (WB7b): the MediaSource an object URL names, if any.
+    pub(crate) fn media_source_for_url(&self, url: &str) -> Option<DomRoot<MediaSource>> {
+        self.media_source_urls
+            .borrow()
+            .0
+            .get(url)
+            .map(|media_source| DomRoot::from_ref(&**media_source))
+    }
+
+    /// NeoSymbian (WB7b): revokes a MediaSource object URL; false if it isn't one.
+    pub(crate) fn revoke_media_source_url(&self, url: &str) -> bool {
+        self.media_source_urls.borrow_mut().0.remove(url).is_some()
     }
 
     /// <https://w3c.github.io/ServiceWorker/#get-the-service-worker-registration-object>
