@@ -201,6 +201,9 @@ pub struct Preferences {
     // feature: Sanitizer API | #43948 | Web/API/HTML_Sanitizer_API
     pub dom_sanitizer_enabled: bool,
     pub dom_script_asynch: bool,
+    /// NeoSymbian (browser WB8e): the browser's JavaScript switch. Off, pages run no script of their own (`<script>`,
+    /// inline handlers, `javascript:` URLs; `<noscript>` shows); the embedder's user scripts still run.
+    pub dom_scripting_enabled: bool,
     // feature: Storage API | #43976 | Web/API/Storage_API
     pub dom_storage_manager_api_enabled: bool,
     // feature: ServiceWorker | #36538 | Web/API/Service_Worker_API
@@ -384,6 +387,10 @@ pub struct Preferences {
     /// default), then `rustls-platform-verifier` will be used, except on Android where
     /// `rust-webpki` is always used.
     pub network_use_webpki_roots: bool,
+    /// NeoSymbian (browser WB8e): the browser's cookie rule "block third-party". A request whose site differs from
+    /// its top-level site (the network partition key) neither sends nor stores cookies; top-level navigations, and
+    /// so sign-in redirects, are always first-party.
+    pub network_cookies_block_third_party: bool,
     /// The maximum content size we will forward for preallocation, defaults to 5MB
     pub network_max_content_length: u64,
     /// Experimental option. If enabled servo will attempt to optimize thread placement
@@ -478,6 +485,7 @@ impl Preferences {
             dom_resize_observer_enabled: true,
             dom_sanitizer_enabled: false,
             dom_script_asynch: false,
+            dom_scripting_enabled: true,
             dom_storage_manager_api_enabled: false,
             dom_serviceworker_enabled: false,
             dom_serviceworker_timeout_seconds: 60,
@@ -602,6 +610,7 @@ impl Preferences {
             network_http_cache_size: 5000,
             network_local_directory_listing_enabled: true,
             network_use_webpki_roots: false,
+            network_cookies_block_third_party: false,
             network_max_content_length: 5 * 1024 * 1024,
             perf_thread_boost_enabled: true,
             session_history_max_length: 20,

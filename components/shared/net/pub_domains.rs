@@ -215,6 +215,16 @@ pub enum Site {
 }
 
 impl Site {
+    /// NeoSymbian (browser WB8e): is `url` of another site than this (top-level) site? Hosts are compared by
+    /// registrable domain, schemelessly; an opaque top-level site makes everything third-party. The cookie rule
+    /// "block third-party" (pref `network_cookies_block_third_party`) uses it.
+    pub fn is_third_party(&self, url: &ServoUrl) -> bool {
+        match (self, Site::from_origin(&url.origin())) {
+            (Site::Tuple { host, .. }, Site::Tuple { host: other, .. }) => *host != other,
+            _ => true,
+        }
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#obtain-a-site>
     pub fn from_origin(origin: &ImmutableOrigin) -> Self {
         match origin {

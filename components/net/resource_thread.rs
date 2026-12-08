@@ -100,8 +100,12 @@ pub fn new_resource_threads(
 
     let ca_certificates = certificate_path
         .and_then(|path| {
+            // NeoSymbian (browser WB8e): an unreadable or empty file keeps the default roots (an empty store would
+            // refuse every site)
             Some(CACertificates::Override(
-                load_root_cert_store_from_file(path).ok()?,
+                load_root_cert_store_from_file(path)
+                    .ok()
+                    .filter(|certs| !certs.is_empty())?,
             ))
         })
         .unwrap_or_default();

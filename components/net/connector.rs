@@ -483,8 +483,14 @@ impl CertificateVerificationOverrideVerifier {
             };
             verifier as Arc<dyn ServerCertVerifier>
         } else {
-            let mut root_store =
-                rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            // NeoSymbian (browser WB8e): a certificate file is the root store (the browser's bundle, which users can
+            // add to); webpki's built-in roots only when there is none
+            let mut root_store = match ca_certficates {
+                CACertificates::Default => {
+                    rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+                },
+                CACertificates::Override(_) => rustls::RootCertStore::empty(),
+            };
             match ca_certficates {
                 CACertificates::Default => {},
                 CACertificates::Override(certificates) => {
