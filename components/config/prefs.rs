@@ -72,6 +72,10 @@ pub fn set(preferences: Preferences) {
         "layout.css.writing-mode.enabled",
         preferences.layout_css_writing_mode_enabled
     );
+    stylo_static_prefs::set_pref!(
+        "layout.css.masking.enabled",
+        preferences.layout_css_masking_enabled
+    );
 
     *PREFERENCES.write().unwrap() = preferences;
 
@@ -329,6 +333,8 @@ pub struct Preferences {
     pub layout_css_font_variations_enabled: bool,
     // feature: CSS writing modes | #2560 | Web/CSS/Guides/Writing_modes
     pub layout_css_writing_mode_enabled: bool,
+    /// NeoSymbian: `mask-image` and the other `mask-*` properties (layout draws the first image layer).
+    pub layout_css_masking_enabled: bool,
     pub layout_style_sharing_cache_enabled: bool,
     pub layout_threads: i64,
     /// The minimum number of parallelizable jobs required before turning on parallelism
@@ -592,6 +598,7 @@ impl Preferences {
             layout_css_ellipse_corners_enabled: false,
             layout_css_font_variations_enabled: false,
             layout_css_writing_mode_enabled: false,
+            layout_css_masking_enabled: false,
             layout_style_sharing_cache_enabled: true,
             // TODO(mrobinson): This should likely be based on the number of processors.
             layout_threads: 3,

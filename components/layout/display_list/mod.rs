@@ -34,7 +34,7 @@ use style::properties::longhands::visibility::computed_value::T as Visibility;
 use style::properties::style_structs::Border;
 use style::values::computed::basic_shape::ClipPath as ComputedClipPath;
 use style::values::computed::{
-    BorderImageSideWidth, BorderImageWidth, BorderStyle, LengthPercentage,
+    BorderImageSideWidth, BorderImageWidth, BorderStyle, Image as ComputedImage, LengthPercentage,
     NonNegativeLengthOrNumber, NumberOrPercentage, OutlineStyle,
 };
 use style::values::generics::NonNegative;
@@ -521,7 +521,8 @@ impl DisplayListBuilder<'_> {
                     effects.backdrop_filter.0.is_empty() &&
                     effects.opacity == 1.0 &&
                     effects.mix_blend_mode == ComputedMixBlendMode::Normal &&
-                    style.get_svg().clip_path == ComputedClipPath::None
+                    style.get_svg().clip_path == ComputedClipPath::None &&
+                    !has_mask_image(&style)
                 {
                     return false;
                 }
@@ -558,11 +559,17 @@ impl DisplayListBuilder<'_> {
         // should be used for primitives, but `None` is used for stacking contexts and
         // clip chains. We convert to the `Option<ClipChainId>` representation here. Just
         // passing Some(ClipChainId::INVALID) causes a panic.
-        let clip_chain_id = match stacking_context.clip_id {
+        let mut clip_chain_id = match stacking_context.clip_id {
             ClipId::INVALID => None,
             clip_id => Some(self.clip_chain_id(clip_id)),
         };
         let spatial_id = self.spatial_id(stacking_context.scroll_tree_node_id);
+        if let StackingContextFragments::Fragment(fragment) = &stacking_context.fragment &&
+            let Some(mask) =
+                self.mask_clip(fragment, stacking_context.containing_block_origin, spatial_id)
+        {
+            clip_chain_id = Some(self.wr().define_clip_chain(clip_chain_id, [mask]));
+        }
 
         self.wr().push_stacking_context(
             spatial_id,
@@ -578,6 +585,46 @@ impl DisplayListBuilder<'_> {
         );
 
         true
+    }
+
+    /// NeoSymbian: `mask-image`'s first layer as a WebRender image mask (its alpha) over the border box.
+    fn mask_clip(
+        &mut self,
+        fragment: &BoxFragment,
+        containing_block_origin: PhysicalPoint<Au>,
+        spatial_id: SpatialId,
+    ) -> Option<wr::ClipId> {
+        let style = fragment.style();
+        let image = style.get_svg().mask_image.0.first()?;
+        let node = fragment.base.tag.map(|tag| tag.node);
+        let border_rect = fragment
+            .border_rect()
+            .translate(containing_block_origin.to_vector())
+            .to_webrender();
+        match self.image_resolver.resolve_image(node, image) {
+            Ok(ResolvedImage::Image { image, size, .. }) => {
+                let natural = NaturalSizes::from_width_and_height(size.width, size.height);
+                let rect = background::mask_rect(&style, border_rect, &natural)?;
+                let scale = self.device_pixel_ratio.get();
+                let device_size = Size2D::new(rect.width() * scale, rect.height() * scale).to_i32();
+                // No key while an SVG is still being rasterised: hidden until then, like a pending image.
+                Some(match self.image_resolver.image_key_from_cached_image(&image, device_size, node) {
+                    Some(key) => self.wr().define_clip_image_mask(
+                        spatial_id,
+                        wr::ImageMask { image: key, rect },
+                        &[],
+                        wr::FillRule::Nonzero,
+                    ),
+                    None => self.wr().define_clip_rect(spatial_id, LayoutRect::zero()),
+                })
+            },
+            // Not loaded yet, or not drawable (an SVG <mask>): nothing shows, as with a transparent mask.
+            Err(_) if matches!(image, ComputedImage::Url(_)) => {
+                Some(self.wr().define_clip_rect(spatial_id, LayoutRect::zero()))
+            },
+            // shortcut: gradient and colour masks are drawn unmasked; upgrade with a rendered mask.
+            _ => None,
+        }
     }
 
     fn common_properties(
@@ -2793,4 +2840,14 @@ impl BaseFragment {
             FragmentStatus::Clean => {},
         }
     }
+}
+
+/// NeoSymbian: whether `mask-image` has a layer other than `none` (it makes a stacking context).
+pub(crate) fn has_mask_image(style: &ComputedValues) -> bool {
+    style
+        .get_svg()
+        .mask_image
+        .0
+        .iter()
+        .any(|image| !matches!(image, ComputedImage::None))
 }

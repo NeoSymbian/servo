@@ -876,6 +876,12 @@ impl ComputedValuesExt for ComputedValues {
             return true;
         }
 
+        // From <https://drafts.fxtf.org/css-masking-1/#the-mask-image>
+        // > A computed value of other than none results in the creation of a stacking context.
+        if crate::display_list::has_mask_image(self) {
+            return true;
+        }
+
         // From <https://www.w3.org/TR/compositing-1/#isolation>
         // > For CSS, setting `isolation` to `isolate` will turn the element into a stacking context.
         // Note `will-change: isolation` is handled above by `STACKING_CONTEXT_UNCONDITIONAL`.
