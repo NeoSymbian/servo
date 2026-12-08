@@ -169,6 +169,7 @@ mod media_platform {
 
 #[cfg(all(
     not(target_env = "ohos"),
+    not(feature = "media-embedder"),
     not(all(feature = "media-gstreamer", not(target_os = "android")))
 ))]
 mod media_platform {
@@ -176,6 +177,12 @@ mod media_platform {
     pub fn init() {
         ServoMedia::init::<servo_media_dummy::DummyBackend>();
     }
+}
+
+// NeoSymbian: the embedder has already called `ServoMedia::init_with_backend`.
+#[cfg(all(not(target_env = "ohos"), feature = "media-embedder"))]
+mod media_platform {
+    pub fn init() {}
 }
 
 #[allow(clippy::enum_variant_names)]

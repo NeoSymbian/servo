@@ -4426,6 +4426,10 @@ impl HTMLMediaElementEventHandler {
             PlayerEvent::SeekDone(position) => element.playback_seek_done(cx, position),
             PlayerEvent::StateChanged(ref state) => element.playback_state_changed(cx, state),
             PlayerEvent::VideoFrameUpdated => element.playback_video_frame_updated(cx.no_gc()),
+            // NeoSymbian MSE: routed to the SourceBuffers by WB7b.
+            PlayerEvent::MseAppendDone(..) |
+            PlayerEvent::MseInitSegment(..) |
+            PlayerEvent::MseRemoveDone(..) => {},
         }
     }
 }

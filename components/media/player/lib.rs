@@ -86,6 +86,22 @@ pub enum PlayerEvent {
     /// The player has performed a seek to the given time offset in seconds.
     SeekDone(f64),
     StateChanged(PlaybackState),
+    /// NeoSymbian MSE: an `mse_append` finished. `Ok` carries the source buffer's buffered
+    /// ranges in seconds; `Err` is a parse error (the append error algorithm runs).
+    MseAppendDone(u32, Result<Vec<Range<f64>>, String>),
+    /// NeoSymbian MSE: the first init segment of a source buffer was parsed.
+    MseInitSegment(u32, MseTracks),
+    /// NeoSymbian MSE: an `mse_remove` finished, with the new buffered ranges.
+    MseRemoveDone(u32, Vec<Range<f64>>),
+}
+
+/// NeoSymbian MSE: the tracks an init segment declares.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct MseTracks {
+    pub audio: u32,
+    pub video: u32,
+    /// The duration the init segment gives, if any.
+    pub duration: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -131,4 +147,43 @@ pub trait Player: Send + MediaInstance {
     fn render_use_gl(&self) -> bool;
     fn set_audio_track(&self, stream_index: i32, enabled: bool) -> Result<(), PlayerError>;
     fn set_video_track(&self, stream_index: i32, enabled: bool) -> Result<(), PlayerError>;
+
+    // NeoSymbian MSE (docs apps/browser/wb7-media.md, "The MSE contract"). The backend parses
+    // the byte streams; script keeps the MediaSource/SourceBuffer state machines. A player used
+    // for MSE gets no `push_data`. Each call answers through a `PlayerEvent`.
+
+    /// A SourceBuffer was added with this MIME type (already passed `can_play_type`).
+    fn mse_add_source_buffer(&self, _id: u32, _mime: &str) -> Result<(), PlayerError> {
+        Err(PlayerError::Backend("MSE not supported".into()))
+    }
+    /// The SourceBuffer was removed from its MediaSource.
+    fn mse_remove_source_buffer(&self, _id: u32) -> Result<(), PlayerError> {
+        Err(PlayerError::Backend("MSE not supported".into()))
+    }
+    /// appendBuffer: parse and buffer `data`; answers `MseAppendDone`.
+    fn mse_append(
+        &self,
+        _id: u32,
+        _data: Vec<u8>,
+        _timestamp_offset: f64,
+        _append_window: Range<f64>,
+    ) -> Result<(), PlayerError> {
+        Err(PlayerError::Backend("MSE not supported".into()))
+    }
+    /// abort(): drop a half-parsed segment and reset the parser of this buffer.
+    fn mse_reset_parser(&self, _id: u32) -> Result<(), PlayerError> {
+        Err(PlayerError::Backend("MSE not supported".into()))
+    }
+    /// remove(start, end): answers `MseRemoveDone`.
+    fn mse_remove(&self, _id: u32, _range: Range<f64>) -> Result<(), PlayerError> {
+        Err(PlayerError::Backend("MSE not supported".into()))
+    }
+    /// The MediaSource duration (`None` = +Infinity).
+    fn mse_set_duration(&self, _duration: Option<f64>) -> Result<(), PlayerError> {
+        Err(PlayerError::Backend("MSE not supported".into()))
+    }
+    /// endOfStream(): no more appends; play to the end of the buffered data.
+    fn mse_end_of_stream(&self) -> Result<(), PlayerError> {
+        Err(PlayerError::Backend("MSE not supported".into()))
+    }
 }
