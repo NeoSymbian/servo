@@ -407,7 +407,13 @@ impl MediaSourceMethods<crate::DomTypeHolder> for MediaSource {
 }
 
 /// The backend's `can_play_type` answers for MSE too (docs apps/browser/wb7-media.md).
+/// NeoSymbian: MSE refuses VP9 and AV1, so adaptive sites (YouTube) pick H.264, which decodes fast here; a `<video>`
+/// WebM file still plays VP9. shortcut: a fixed list; drop VP9 from it once VP9 decodes in real time (Venus, VN5).
 fn is_type_supported(type_: &str) -> bool {
+    let lower = type_.to_ascii_lowercase();
+    if ["vp09", "vp9", "av01"].iter().any(|c| lower.contains(c)) {
+        return false;
+    }
     !type_.is_empty() && ServoMedia::get().can_play_type(type_) != SupportsMediaType::No
 }
 
