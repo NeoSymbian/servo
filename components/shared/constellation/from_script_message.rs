@@ -21,6 +21,7 @@ use fonts_traits::SystemFontServiceProxySender;
 use http::{HeaderMap, Method};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::policy_container::PolicyContainer;
+use net_traits::pub_domains::Site;
 use net_traits::request::{Destination, InsecureRequestsPolicy, Referrer, RequestBody};
 use net_traits::{ReferrerPolicy, ResourceThreads};
 use paint_api::CrossProcessPaintApi;
@@ -179,6 +180,9 @@ pub struct LoadData {
 
     /// If this request is for the initial about:blank document.
     pub is_initial_about_blank: bool,
+    /// NeoSymbian (browser WB8e): the top-level site of a nested navigation's container (its network partition
+    /// key), for the cookie rule "block third-party"; `None` for top-level navigations.
+    pub top_level_site: Option<Site>,
 }
 
 impl LoadData {
@@ -219,6 +223,7 @@ impl LoadData {
             creation_sandboxing_flag_set,
             container_document_encoding: None,
             is_initial_about_blank: false,
+            top_level_site: None,
         }
     }
 

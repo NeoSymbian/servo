@@ -355,6 +355,18 @@ pub fn determine_requests_referrer(
     }
 }
 
+/// NeoSymbian (browser WB8e): under the cookie rule "block third-party" (pref `network_cookies_block_third_party`), a
+/// request for another site than its client's top-level site neither sends nor stores cookies. Requests without a
+/// partition key (top-level navigations: sign-in redirects, popups) are first-party.
+fn third_party_cookies_blocked(request: &Request, url: &ServoUrl) -> bool {
+    pref!(network_cookies_block_third_party) &&
+        request
+            .client
+            .as_ref()
+            .and_then(|client| client.network_partition_key.as_ref())
+            .is_some_and(|top| top.is_third_party(url))
+}
+
 fn set_request_cookies(
     url: &ServoUrl,
     headers: &mut HeaderMap,
@@ -1556,11 +1568,13 @@ async fn http_network_or_cache_fetch(
         // Substep 1
         // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
         // XXXManishearth http_loader has block_cookies: support content blocking here too
-        set_request_cookies(
-            &current_url,
-            &mut http_request.headers,
-            &context.state.cookie_jar,
-        );
+        if !third_party_cookies_blocked(http_request, &current_url) {
+            set_request_cookies(
+                &current_url,
+                &mut http_request.headers,
+                &context.state.cookie_jar,
+            );
+        }
         // Substep 2
         if !http_request.headers.contains_key(header::AUTHORIZATION) {
             // Substep 3
@@ -2475,7 +2489,7 @@ async fn http_network_fetch(
 
     // TODO this step isn't possible yet
     // Step 15
-    if credentials_flag {
+    if credentials_flag && !third_party_cookies_blocked(request, &url) {
         set_cookies_from_headers(&url, &response.headers, &context.state.cookie_jar);
     }
     context

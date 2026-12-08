@@ -671,6 +671,10 @@ impl ScriptThread {
         container: Option<&Element>,
         initial_insertion: Option<bool>,
     ) -> bool {
+        // NeoSymbian (browser WB8e): no javascript: URLs with the browser's JavaScript switch off
+        if !pref!(dom_scripting_enabled) {
+            return false;
+        }
         // Step 6. If the result of should navigation request of type be blocked by Content
         // Security Policy? given request and cspNavigationType is "Blocked", then return.
         if !Self::can_navigate_to_javascript_url(
