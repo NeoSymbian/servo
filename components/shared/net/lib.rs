@@ -1386,9 +1386,29 @@ impl NetworkError {
         let error_string = error.to_string();
         match certificate {
             Some(certificate) => NetworkError::SslValidation(error_string, certificate.to_vec()),
-            _ => NetworkError::HttpError(error_string),
+            _ => NetworkError::HttpError(with_causes(error_string, error)),
         }
     }
+}
+
+/// NeoSymbian: hyper-util's Display is only "client error (Connect)"; append the source chain
+/// ("dns error: …", "tcp connect error: Connection refused …") so the error page can name the
+/// cause. Cut to 160 bytes.
+fn with_causes(mut text: String, error: &HyperError) -> String {
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    if text.len() > 160 {
+        let mut end = 160;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    text
 }
 
 /// Normalize `slice`, as defined by

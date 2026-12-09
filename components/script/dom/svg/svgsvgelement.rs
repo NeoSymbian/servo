@@ -14,17 +14,21 @@ use servo_url::ServoUrl;
 use style::attr::AttrValue;
 use style::parser::ParserContext;
 use style::stylesheets::Origin;
+use style::values::computed::SVGPaint;
+use style::values::generics::svg::SVGPaintKind;
 use style::values::specified::LengthPercentage;
-use style_traits::ParsingMode;
+use style_traits::{ParsingMode, ToCss};
 use uuid::Uuid;
 use xml5ever::serialize::TraversalScope;
 
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
+use crate::dom::bindings::codegen::Bindings::DocumentFragmentBinding::DocumentFragmentMethods;
 use crate::dom::bindings::codegen::Bindings::NodeBinding::NodeMethods;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::{DomRoot, LayoutDom};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::document::Document;
+use crate::dom::documentfragment::DocumentFragment;
 use crate::dom::element::attributes::storage::AttrRef;
 use crate::dom::element::{AttributeMutation, Element};
 use crate::dom::iterators::ShadowIncluding;
@@ -94,6 +98,9 @@ impl SVGSVGElement {
             return;
         }
 
+        if let Some(clone) = cloned_node.downcast::<Element>() {
+            self.inline_computed_paint(cx, clone);
+        }
         self.process_use_elements(cx, &cloned_node);
 
         let Ok(xml_source) = cloned_node.xml_serialize(TraversalScope::IncludeNode) else {
@@ -108,6 +115,43 @@ impl SVGSVGElement {
             Ok(url) => *self.cached_serialized_data_url.borrow_mut() = Some(Ok(url)),
             Err(error) => error!("Unable to parse serialized SVG data url: {error}"),
         };
+    }
+
+    /// NeoSymbian: the page's styles don't reach the serialized copy (a `data:` image), so `fill="currentColor"`
+    /// icons drew black or not at all (Reddit). Give the copy's root the computed `color`, and the computed fill and
+    /// stroke colours unless the root sets them itself (its own attribute stays in force in the copy).
+    /// shortcut: only the root; descendants styled by the page's CSS, url() paints and later colour changes (the copy
+    /// is cached until the subtree changes) are not covered: inline every element's paint if a site needs it.
+    fn inline_computed_paint(&self, cx: &mut JSContext, clone: &Element) {
+        let own = self.upcast::<Element>();
+        let Some(style) = own.style_without_reflow() else {
+            return;
+        };
+        let mut css = String::new();
+        if !own.has_attribute(&local_name!("color")) {
+            css += &format!(
+                "color:{};",
+                style.get_inherited_text().color.to_css_string()
+            );
+        }
+        let svg = style.get_inherited_svg();
+        let paints: [(&str, &SVGPaint); 2] = [("fill", &svg.fill), ("stroke", &svg.stroke)];
+        for (name, paint) in paints {
+            if own.has_attribute(&LocalName::from(name)) {
+                continue;
+            }
+            match &paint.kind {
+                SVGPaintKind::Color(c) => css += &format!("{name}:{};", c.to_css_string()),
+                SVGPaintKind::None => css += &format!("{name}:none;"),
+                _ => {},
+            }
+        }
+        let existing = clone.get_string_attribute(&local_name!("style"));
+        clone.set_string_attribute(
+            cx,
+            &local_name!("style"),
+            DOMString::from(format!("{css}{existing}")),
+        );
     }
 
     fn process_use_elements(&self, cx: &mut JSContext, root_node: &Node) {
@@ -126,13 +170,31 @@ impl SVGSVGElement {
         use_element: &Element,
         root_node: &Node,
     ) {
-        let href = use_element.get_string_attribute(&local_name!("href"));
+        // NeoSymbian: SVG 1.1's `xlink:href` too (still common); the copy gets a plain `href` so the serialized
+        // XML needs no xlink namespace declaration.
+        let mut href = use_element.get_string_attribute(&local_name!("href"));
+        if href.is_empty() &&
+            let Some(xlink) = use_element
+                .get_attribute_string_value_with_namespace(&ns!(xlink), &local_name!("href"))
+        {
+            href = DOMString::from(xlink);
+            use_element.set_string_attribute(cx, &local_name!("href"), href.clone());
+        }
         let Some(id_string) = href.str().strip_prefix("#").map(DOMString::from) else {
             return;
         };
 
+        // NeoSymbian: an id in this element's own shadow tree first (web components' icons), then the document.
+        let in_shadow = self
+            .upcast::<Node>()
+            .containing_shadow_root()
+            .and_then(|root| {
+                root.upcast::<DocumentFragment>()
+                    .GetElementById(cx, id_string.clone())
+            });
         let document = self.upcast::<Node>().owner_doc();
-        let Some(referenced_element) = document.GetElementById(cx, id_string) else {
+        let Some(referenced_element) = in_shadow.or_else(|| document.GetElementById(cx, id_string))
+        else {
             return;
         };
         let referenced_node = referenced_element.upcast::<Node>();

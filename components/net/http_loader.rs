@@ -990,7 +990,13 @@ pub(crate) async fn http_fetch(
 
         // Step 4.4. If request’s response tainting is "cors" and a CORS check for request
         // and response returns failure, then return a network error.
-        if cors_flag && cors_check(&fetch_params.request, &fetch_result).is_err() {
+        // NeoSymbian: a network error (DNS, connect, TLS) stays itself rather than becoming CorsGeneral; it is a
+        // network error either way, but the log and the page now say what failed.
+        if cors_flag &&
+            !fetch_result.is_network_error() &&
+            cors_check(&fetch_params.request, &fetch_result).is_err()
+        {
+            log_cors_failure(&fetch_params.request, &fetch_result);
             return Response::network_error(NetworkError::CorsGeneral);
         }
 
@@ -2761,6 +2767,27 @@ fn cors_check(request: &Request, response: &Response) -> Result<(), ()> {
 
     // Step 8. Return failure.
     Err(())
+}
+
+/// NeoSymbian: why a CORS check failed, in one line (NEOWEBE's log cuts lines at 240 bytes: the URL goes last).
+fn log_cors_failure(request: &Request, response: &Response) {
+    let cut = |s: &str, n: usize| s[..s.floor_char_boundary(n)].to_owned();
+    let acao = get_value_from_header_list(ACCESS_CONTROL_ALLOW_ORIGIN.as_str(), &response.headers)
+        .map(|v| cut(&String::from_utf8_lossy(&v), 40));
+    let origin = match &request.origin {
+        Origin::Origin(_) => serialize_request_origin(request).to_string(),
+        Origin::Client => "client".to_owned(),
+    };
+    warn!(
+        "CORS fail st={} cred={:?} taint={:?} origin={} acao={:?} acac={} url={}",
+        response.status.raw_code(),
+        request.credentials_mode,
+        request.response_tainting,
+        cut(&origin, 48),
+        acao,
+        response.headers.contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS),
+        cut(request.current_url().as_str(), 80),
+    );
 }
 
 fn has_credentials(url: &ServoUrl) -> bool {
