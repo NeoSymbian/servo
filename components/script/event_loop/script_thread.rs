@@ -3273,6 +3273,10 @@ impl ScriptThread {
                 parser.abort(cx, AbortReason::PipelineExited);
             }
 
+            // NeoSymbian: stop the page's media players. Exiting skips the document's unload, so a closed tab's
+            // players (and their audio) lived on until a garbage collection that may never come.
+            document.clean_up_media_elements(cx.no_gc());
+
             if !document.window_detached() {
                 debug!("{pipeline_id}: Shutting down layout");
                 document.window().layout_mut().exit_now();

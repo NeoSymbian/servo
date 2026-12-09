@@ -927,7 +927,7 @@ impl Document {
             .remove(&Dom::from_ref(element));
     }
 
-    fn clean_up_media_elements(&self, no_gc: &NoGC) {
+    pub(crate) fn clean_up_media_elements(&self, no_gc: &NoGC) {
         let media_elements: Vec<DomRoot<HTMLMediaElement>> = self
             .active_media_elements
             .borrow()
