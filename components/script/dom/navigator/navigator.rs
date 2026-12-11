@@ -26,7 +26,7 @@ use regex::Regex;
 use script_bindings::cell::DomRefCell;
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use servo_base::generic_channel;
-use servo_config::pref;
+use servo_config::prefs::user_agent_for;
 use servo_url::ServoUrl;
 
 use crate::ScriptThread;
@@ -348,7 +348,9 @@ impl NavigatorMethods<crate::DomTypeHolder> for Navigator {
 
     /// <https://html.spec.whatwg.org/multipage/#dom-navigator-useragent>
     fn UserAgent(&self) -> DOMString {
-        navigatorinfo::UserAgent(&pref!(user_agent))
+        // NeoSymbian (browser WB10d): the agent its requests send (pref user_agent_overrides)
+        let url = self.global().get_url();
+        navigatorinfo::UserAgent(&user_agent_for(url.host_str()))
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-navigator-appversion>

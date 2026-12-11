@@ -1543,9 +1543,11 @@ async fn http_network_or_cache_fetch(
     // Step 8.15: If httpRequest’s header list does not contain `User-Agent`, then user agents
     // should append (`User-Agent`, default `User-Agent` value) to httpRequest’s header list.
     if !http_request.headers.contains_key(header::USER_AGENT) {
+        // NeoSymbian (browser WB10d): a host with its own agent (pref user_agent_overrides) gets that one
+        let agent = servo_config::prefs::user_agent_for(http_request.current_url().host_str());
         http_request
             .headers
-            .typed_insert::<UserAgent>(context.user_agent.parse().unwrap());
+            .typed_insert::<UserAgent>(agent.parse().unwrap());
     }
 
     // Steps 8.16 to 8.18

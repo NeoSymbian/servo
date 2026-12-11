@@ -431,6 +431,9 @@ pub struct Preferences {
     /// The user-agent to use for Servo. This can also be set via [`UserAgentPlatform`] in
     /// order to set the value to the default value for the given platform.
     pub user_agent: String,
+    /// NeoSymbian (browser WB10d): per-host user agents, one `host<TAB>agent` per line; a request to that exact host
+    /// (and `navigator.userAgent` in its documents) gets that agent instead of `user_agent`.
+    pub user_agent_overrides: String,
     /// Whether or not the viewport meta tag is enabled.
     pub viewport_meta_enabled: bool,
     pub log_filter: String,
@@ -635,6 +638,7 @@ impl Preferences {
             thread_pool_webrender_workers_max: 4,
             webgl_testing_context_creation_error: false,
             user_agent: String::new(),
+            user_agent_overrides: String::new(),
             viewport_meta_enabled: false,
             expose_servointernals_globally: false,
         }
@@ -649,6 +653,21 @@ impl Preferences {
             None
         }
     }
+}
+
+/// NeoSymbian (browser WB10d): the user agent for a request to (or a document of) `host`: its line in pref
+/// `user_agent_overrides`, else pref `user_agent`.
+pub fn user_agent_for(host: Option<&str>) -> String {
+    let prefs = get();
+    host.and_then(|host| {
+        prefs
+            .user_agent_overrides
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find(|(h, _)| *h == host)
+            .map(|(_, agent)| agent.to_owned())
+    })
+    .unwrap_or_else(|| prefs.user_agent.clone())
 }
 
 impl Default for Preferences {
