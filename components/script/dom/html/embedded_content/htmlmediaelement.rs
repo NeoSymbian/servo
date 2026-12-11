@@ -49,6 +49,7 @@ use crate::dom::bindings::codegen::Bindings::HTMLMediaElementBinding::{
 };
 use crate::dom::bindings::codegen::Bindings::MediaErrorBinding::MediaErrorConstants::*;
 use crate::dom::bindings::codegen::Bindings::MediaErrorBinding::MediaErrorMethods;
+use crate::dom::bindings::codegen::Bindings::MediaSourceBinding::ReadyState as MediaSourceReadyState;
 use crate::dom::bindings::codegen::Bindings::NavigatorBinding::Navigator_Binding::NavigatorMethods;
 use crate::dom::bindings::codegen::Bindings::NodeBinding::Node_Binding::NodeMethods;
 use crate::dom::bindings::codegen::Bindings::TextTrackBinding::{
@@ -58,7 +59,7 @@ use crate::dom::bindings::codegen::Bindings::TextTrackCueBinding::TextTrackCueMe
 use crate::dom::bindings::codegen::Bindings::URLBinding::URLMethods;
 use crate::dom::bindings::codegen::Bindings::WindowBinding::Window_Binding::WindowMethods;
 use crate::dom::bindings::codegen::UnionTypes::{
-    MediaStreamOrBlob, VideoTrackOrAudioTrackOrTextTrack,
+    BlobOrMediaSource, MediaStreamOrMediaSourceOrBlob, VideoTrackOrAudioTrackOrTextTrack,
 };
 use crate::dom::bindings::error::{Error, ErrorResult, Fallible};
 use crate::dom::bindings::inheritance::Castable;
@@ -86,6 +87,7 @@ use crate::dom::html::htmlvideoelement::HTMLVideoElement;
 use crate::dom::mediaerror::MediaError;
 use crate::dom::mediafragmentparser::MediaFragmentParser;
 use crate::dom::medialist::MediaList;
+use crate::dom::mediasource::MediaSource;
 use crate::dom::mediastream::MediaStream;
 use crate::dom::node::virtualmethods::VirtualMethods;
 use crate::dom::node::{Node, NodeDamage, NodeTraits, UnbindContext};
@@ -96,6 +98,7 @@ use crate::dom::rules_for_rendering::{
 };
 use crate::dom::shadowroot::ShadowRoot;
 use crate::dom::shadowroot::ua_shadowroot::{CreateUAShadowRootForSelf, UAShadowRoot};
+use crate::dom::sourcebuffer::SourceBuffer;
 use crate::dom::texttrack::TextTrack;
 use crate::dom::texttrackcue::TextTrackCue;
 use crate::dom::texttracklist::TextTrackList;
@@ -128,15 +131,20 @@ const SEEK_POSITION_THRESHOLD: f64 = 0.5;
 #[derive(JSTraceable, MallocSizeOf)]
 enum SrcObject {
     MediaStream(Dom<MediaStream>),
+    // NeoSymbian: MediaSource (WB7b).
+    MediaSource(Dom<MediaSource>),
     Blob(Dom<Blob>),
 }
 
-impl From<MediaStreamOrBlob> for SrcObject {
-    fn from(src_object: MediaStreamOrBlob) -> SrcObject {
+impl From<MediaStreamOrMediaSourceOrBlob> for SrcObject {
+    fn from(src_object: MediaStreamOrMediaSourceOrBlob) -> SrcObject {
         match src_object {
-            MediaStreamOrBlob::Blob(blob) => SrcObject::Blob(Dom::from_ref(&*blob)),
-            MediaStreamOrBlob::MediaStream(stream) => {
+            MediaStreamOrMediaSourceOrBlob::Blob(blob) => SrcObject::Blob(Dom::from_ref(&*blob)),
+            MediaStreamOrMediaSourceOrBlob::MediaStream(stream) => {
                 SrcObject::MediaStream(Dom::from_ref(&*stream))
+            },
+            MediaStreamOrMediaSourceOrBlob::MediaSource(media_source) => {
+                SrcObject::MediaSource(Dom::from_ref(&*media_source))
             },
         }
     }
@@ -287,6 +295,10 @@ pub(crate) struct HTMLMediaElement {
     /// <https://html.spec.whatwg.org/multipage/#list-of-newly-introduced-cues>
     newly_introduced_cues: DomRefCell<Vec<Dom<TextTrackCue>>>,
     shadow_tree: DomRefCell<Option<ShadowTree>>,
+    /// NeoSymbian (WB7b): the attached MediaSource, <https://w3c.github.io/media-source/#mediasource-attach>.
+    media_source: MutNullableDom<MediaSource>,
+    /// NeoSymbian (WB7b): the picture size from the backend's metadata under MSE.
+    mse_video_size: Cell<(u32, u32)>,
 }
 
 /// <https://html.spec.whatwg.org/multipage/#dom-media-networkstate>
@@ -456,6 +468,8 @@ impl HTMLMediaElement {
             position_when_time_marches_on_ran: Default::default(),
             newly_introduced_cues: Default::default(),
             shadow_tree: Default::default(),
+            media_source: Default::default(),
+            mse_video_size: Default::default(),
         }
     }
 
@@ -614,6 +628,21 @@ impl HTMLMediaElement {
     fn time_marches_on(&self, cx: &mut JSContext, playback_was_moved: PlaybackPositionWasMoved) {
         let playback_was_moved_monotonic_increase =
             playback_was_moved == PlaybackPositionWasMoved::NormalPlayback;
+        // NeoSymbian: step 6 runs first: steps 1-5 only gather cues (no events), and they return early
+        // when the element has no text track list, which skipped timeupdate during normal playback.
+        // Step 6. If the time was reached through the usual monotonic increase of the current
+        // playback position during normal playback, and if the user agent has not fired a
+        // timeupdate event at the element in the past 15 to 250ms and is not still running event
+        // handlers for such an event, then the user agent must queue a media element task given the
+        // media element to fire an event named timeupdate at the element.
+        if playback_was_moved_monotonic_increase &&
+            Instant::now() > self.next_timeupdate_event.get()
+        {
+            self.queue_media_element_task_to_fire_event(atom!("timeupdate"));
+            self.next_timeupdate_event
+                .set(Instant::now() + Duration::from_millis(250));
+        }
+
         // Step 1. Let current cues be a list of cues,
         // initialized to contain all the cues of all the hidden or
         // showing text tracks of the media element (not the disabled ones)
@@ -672,19 +701,6 @@ impl HTMLMediaElement {
                     .clear();
                 vec![]
             };
-
-        // Step 6. If the time was reached through the usual monotonic increase of the current
-        // playback position during normal playback, and if the user agent has not fired a
-        // timeupdate event at the element in the past 15 to 250ms and is not still running event
-        // handlers for such an event, then the user agent must queue a media element task given the
-        // media element to fire an event named timeupdate at the element.
-        if playback_was_moved_monotonic_increase &&
-            Instant::now() > self.next_timeupdate_event.get()
-        {
-            self.queue_media_element_task_to_fire_event(atom!("timeupdate"));
-            self.next_timeupdate_event
-                .set(Instant::now() + Duration::from_millis(250));
-        }
 
         // Step 7. If all of the cues in current cues have their text track cue active flag set,
         // none of the cues in other cues have their text track cue active flag set,
@@ -1655,6 +1671,15 @@ impl HTMLMediaElement {
         // FIXME(nox): Remove all media-resource-specific text tracks.
 
         // Step 5. Run the appropriate steps from the following list:
+        // NeoSymbian: a MediaSource object URL attaches the MediaSource instead of fetching
+        // (WB7b, <https://w3c.github.io/media-source/#mediasource-attach>).
+        if let Resource::Url(ref url) = resource &&
+            let Some(media_source) = self.global().media_source_for_url(url.as_str())
+        {
+            self.mse_attach(cx, &media_source);
+            return;
+        }
+
         match resource {
             Resource::Url(url) => {
                 // Step 5.remote.1. Optionally, run the following substeps. This is the expected
@@ -1706,8 +1731,15 @@ impl HTMLMediaElement {
             Resource::Object => {
                 if let Some(ref src_object) = *self.src_object.borrow() {
                     match src_object {
+                        // NeoSymbian: MediaSource (WB7b).
+                        SrcObject::MediaSource(media_source) => {
+                            self.mse_attach(cx, media_source);
+                        },
                         SrcObject::Blob(blob) => {
-                            let blob_url = URL::CreateObjectURL(&self.global(), blob);
+                            let blob_url = URL::CreateObjectURL(
+                                &self.global(),
+                                BlobOrMediaSource::Blob(DomRoot::from_ref(blob)),
+                            );
                             *self.blob_url.borrow_mut() =
                                 Some(ServoUrl::parse(&blob_url.str()).expect("infallible"));
                             self.fetch_request(cx, None, None);
@@ -1884,8 +1916,12 @@ impl HTMLMediaElement {
                 current_fetch_context.cancel(CancelReason::Abort);
             }
 
-            // TODO Step 7.3. If the media element's assigned media provider object is a MediaSource
+            // Step 7.3. If the media element's assigned media provider object is a MediaSource
             // object, then detach it.
+            // NeoSymbian: MSE (WB7b).
+            if let Some(media_source) = self.media_source.take() {
+                media_source.detach();
+            }
 
             // Step 7.4. Forget the media element's media-resource-specific tracks.
             self.AudioTracks(cx).clear();
@@ -2926,6 +2962,9 @@ impl HTMLMediaElement {
         // > These steps are thus run as often as possible or needed.
         self.time_marches_on(cx, PlaybackPositionWasMoved::NormalPlayback);
 
+        // NeoSymbian: MSE (WB7b).
+        self.mse_buffered_changed(cx);
+
         let media_position_state =
             MediaPositionState::new(self.duration.get(), self.playback_rate.get(), position);
         debug!(
@@ -2961,13 +3000,18 @@ impl HTMLMediaElement {
         match *state {
             PlaybackState::Paused => {
                 media_session_playback_state = MediaSessionPlaybackState::Paused;
-                if self.ready_state.get() == ReadyState::HaveMetadata {
+                // NeoSymbian: under MSE the buffered ranges drive readyState (WB7b).
+                if self.ready_state.get() == ReadyState::HaveMetadata &&
+                    self.media_source.get().is_none()
+                {
                     self.change_ready_state(cx, ReadyState::HaveEnoughData);
                 }
             },
             PlaybackState::Playing => {
                 media_session_playback_state = MediaSessionPlaybackState::Playing;
-                if self.ready_state.get() == ReadyState::HaveMetadata {
+                if self.ready_state.get() == ReadyState::HaveMetadata &&
+                    self.media_source.get().is_none()
+                {
                     self.change_ready_state(cx, ReadyState::HaveEnoughData);
                 }
             },
@@ -2990,6 +3034,10 @@ impl HTMLMediaElement {
     }
 
     fn seekable(&self) -> TimeRangesContainer {
+        // NeoSymbian: MSE (WB7b).
+        if let Some(media_source) = self.media_source.get() {
+            return media_source.seekable();
+        }
         let mut seekable = TimeRangesContainer::default();
         if let Some(ref player) = *self.player.borrow() {
             let ranges = player.lock().unwrap().seekable();
@@ -3283,6 +3331,180 @@ impl HTMLMediaElement {
     }
 }
 
+/// NeoSymbian (WB7b): a playhead this close before a buffered range counts as inside it (audio
+/// and video rarely start at the same timestamp).
+const MSE_GAP_TOLERANCE: f64 = 0.25;
+
+/// NeoSymbian (WB7b): seconds buffered ahead of the playhead for HAVE_ENOUGH_DATA.
+// shortcut: fixed thresholds instead of a download-rate estimate; tune with the WB7f runs.
+const MSE_ENOUGH_AHEAD: f64 = 1.0;
+
+/// NeoSymbian: Media Source Extensions (WB7b), <https://w3c.github.io/media-source/>.
+impl HTMLMediaElement {
+    /// <https://w3c.github.io/media-source/#mediasource-attach>: the player exists; nothing is
+    /// fetched.
+    fn mse_attach(&self, cx: &JSContext, media_source: &MediaSource) {
+        if media_source.ready_state() != MediaSourceReadyState::Closed {
+            self.resource_selection_algorithm_failure_steps(cx);
+            return;
+        }
+        self.media_source.set(Some(media_source));
+        self.mse_video_size.set((0, 0));
+        media_source.attach(self);
+
+        // Nothing to fetch: stop delaying the load event (a page may wait for it to append).
+        let this = Trusted::new(self);
+        let generation_id = self.generation_id.get();
+        self.owner_global()
+            .task_manager()
+            .media_element_task_source()
+            .queue(task!(mse_delay_load_event: move |cx| {
+                let this = this.root();
+                if generation_id == this.generation_id.get() {
+                    this.delay_load_event(cx, false);
+                }
+            }));
+    }
+
+    pub(crate) fn mse_player(&self) -> Option<Arc<Mutex<dyn Player>>> {
+        self.player.borrow().clone()
+    }
+
+    pub(crate) fn mse_in_error_state(&self) -> bool {
+        self.in_error_state()
+    }
+
+    fn mse_source_buffer(&self, id: u32) -> Option<DomRoot<SourceBuffer>> {
+        self.media_source.get()?.source_buffer_by_id(id)
+    }
+
+    /// The MediaSource duration changed (`+Infinity` = unknown).
+    pub(crate) fn mse_duration_changed(&self, duration: f64) {
+        if let Some(player) = self.mse_player() &&
+            let Err(error) = player
+                .lock()
+                .unwrap()
+                .mse_set_duration(duration.is_finite().then_some(duration))
+        {
+            warn!("mse_set_duration: {error:?}");
+        }
+        // Before HAVE_METADATA the element's duration stays NaN; the metadata step sets it.
+        if self.ready_state.get() != ReadyState::HaveNothing {
+            self.playback_duration_changed(Duration::try_from_secs_f64(duration).ok());
+        }
+    }
+
+    /// Every SourceBuffer has had its first initialization segment: HAVE_METADATA, through the
+    /// progressive path's metadata steps (tracks, duration, size, start position).
+    pub(crate) fn mse_init_segment_received(&self, cx: &mut JSContext, media_source: &MediaSource) {
+        if self.ready_state.get() != ReadyState::HaveNothing {
+            return;
+        }
+        let (mut audio, mut video) = (0, 0);
+        for buffer in media_source.source_buffers() {
+            let Some((a, v)) = buffer.init_tracks() else {
+                return;
+            };
+            audio += a;
+            video += v;
+        }
+        let duration = media_source.duration();
+        let (width, height) = self.mse_video_size.get();
+        let metadata = servo_media::player::metadata::Metadata {
+            duration: Duration::try_from_secs_f64(duration).ok(),
+            width,
+            height,
+            format: String::new(),
+            is_seekable: true,
+            video_tracks: vec![String::new(); video as usize],
+            audio_tracks: vec![String::new(); audio as usize],
+            is_live: !duration.is_finite(),
+            title: None,
+        };
+        self.playback_metadata_updated(cx, &metadata);
+        self.mse_buffered_changed(cx);
+    }
+
+    /// The backend's metadata under MSE: only the picture size counts.
+    fn mse_metadata_updated(
+        &self,
+        cx: &mut JSContext,
+        metadata: &servo_media::player::metadata::Metadata,
+    ) {
+        if metadata.width == 0 || metadata.height == 0 {
+            return;
+        }
+        self.mse_video_size.set((metadata.width, metadata.height));
+        if self.ready_state.get() != ReadyState::HaveNothing &&
+            let Some(video_element) = self.downcast::<HTMLVideoElement>() &&
+            video_element.set_natural_dimensions(
+                cx.no_gc(),
+                Some(metadata.width),
+                Some(metadata.height),
+            )
+        {
+            self.queue_media_element_task_to_fire_event(atom!("resize"));
+        }
+    }
+
+    /// readyState from the buffered ranges around the playhead
+    /// (<https://w3c.github.io/media-source/#htmlmediaelement-extensions>).
+    pub(crate) fn mse_buffered_changed(&self, cx: &mut JSContext) {
+        let Some(media_source) = self.media_source.get() else {
+            return;
+        };
+        if self.ready_state.get() == ReadyState::HaveNothing {
+            return;
+        }
+        let buffered = media_source.buffered();
+        let ended = media_source.ready_state() == MediaSourceReadyState::Ended;
+        let time = self.current_playback_position.get();
+        let ahead = (0..buffered.len()).find_map(|i| {
+            let (start, end) = (buffered.start(i).ok()?, buffered.end(i).ok()?);
+            (start - MSE_GAP_TOLERANCE <= time && time < end).then_some(end - time)
+        });
+        let at_end = ended &&
+            buffered.len() > 0 &&
+            buffered
+                .end(buffered.len() - 1)
+                .is_ok_and(|end| time >= end - MSE_GAP_TOLERANCE);
+        let state = match ahead {
+            Some(ahead) if ahead >= MSE_ENOUGH_AHEAD || ended => ReadyState::HaveEnoughData,
+            Some(ahead) if ahead > 0.1 => ReadyState::HaveFutureData,
+            Some(_) => ReadyState::HaveCurrentData,
+            None if at_end => ReadyState::HaveEnoughData,
+            None => ReadyState::HaveMetadata,
+        };
+        if state != self.ready_state.get() {
+            self.change_ready_state(cx, state);
+        }
+    }
+
+    /// endOfStream() without an error: the backend plays out what is buffered.
+    pub(crate) fn mse_end_of_stream(&self, cx: &mut JSContext) {
+        if let Some(player) = self.mse_player() &&
+            let Err(error) = player.lock().unwrap().mse_end_of_stream()
+        {
+            warn!("mse_end_of_stream: {error:?}");
+        }
+        self.mse_buffered_changed(cx);
+    }
+
+    /// endOfStream("network" or "decode"), or an append error.
+    pub(crate) fn mse_error(&self, cx: &mut JSContext, decode: bool) {
+        if self.ready_state.get() == ReadyState::HaveNothing {
+            self.resource_selection_algorithm_failure_steps(cx);
+        } else {
+            let error = if decode {
+                MEDIA_ERR_DECODE
+            } else {
+                MEDIA_ERR_NETWORK
+            };
+            self.media_data_processing_fatal_steps(cx, error);
+        }
+    }
+}
+
 impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
     /// <https://html.spec.whatwg.org/multipage/#dom-media-networkstate>
     fn NetworkState(&self) -> u16 {
@@ -3374,19 +3596,24 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-media-srcobject>
-    fn GetSrcObject(&self) -> Option<MediaStreamOrBlob> {
+    fn GetSrcObject(&self) -> Option<MediaStreamOrMediaSourceOrBlob> {
         (*self.src_object.borrow())
             .as_ref()
             .map(|src_object| match src_object {
-                SrcObject::Blob(blob) => MediaStreamOrBlob::Blob(DomRoot::from_ref(blob)),
+                SrcObject::Blob(blob) => {
+                    MediaStreamOrMediaSourceOrBlob::Blob(DomRoot::from_ref(blob))
+                },
                 SrcObject::MediaStream(stream) => {
-                    MediaStreamOrBlob::MediaStream(DomRoot::from_ref(stream))
+                    MediaStreamOrMediaSourceOrBlob::MediaStream(DomRoot::from_ref(stream))
+                },
+                SrcObject::MediaSource(media_source) => {
+                    MediaStreamOrMediaSourceOrBlob::MediaSource(DomRoot::from_ref(media_source))
                 },
             })
     }
 
     /// <https://html.spec.whatwg.org/multipage/#dom-media-srcobject>
-    fn SetSrcObject(&self, cx: &mut JSContext, value: Option<MediaStreamOrBlob>) {
+    fn SetSrcObject(&self, cx: &mut JSContext, value: Option<MediaStreamOrMediaSourceOrBlob>) {
         *self.src_object.borrow_mut() = value.map(|value| value.into());
         self.media_element_load_algorithm(cx);
     }
@@ -3608,7 +3835,10 @@ impl HTMLMediaElementMethods<crate::DomTypeHolder> for HTMLMediaElement {
     /// <https://html.spec.whatwg.org/multipage/#dom-media-buffered>
     fn Buffered(&self, cx: &mut JSContext) -> DomRoot<TimeRanges> {
         let mut buffered = TimeRangesContainer::default();
-        if let Some(ref player) = *self.player.borrow() {
+        // NeoSymbian: MSE (WB7b).
+        if let Some(media_source) = self.media_source.get() {
+            buffered = media_source.buffered();
+        } else if let Some(ref player) = *self.player.borrow() {
             let ranges = player.lock().unwrap().buffered();
             for range in ranges {
                 let _ = buffered.add(range.start, range.end);
@@ -4408,6 +4638,19 @@ impl HTMLMediaElementEventHandler {
             return;
         }
 
+        // NeoSymbian: MSE (WB7b). The MediaSource owns duration and readyState; the backend's
+        // metadata only gives the picture size, and there is nothing to fetch.
+        if element.media_source.get().is_some() {
+            match event {
+                PlayerEvent::DurationChanged(_) => return,
+                PlayerEvent::MetadataUpdated(ref metadata) => {
+                    return element.mse_metadata_updated(cx, metadata);
+                },
+                PlayerEvent::SeekData(_, seek_lock) => return seek_lock.unlock(true),
+                _ => {},
+            }
+        }
+
         match event {
             PlayerEvent::DurationChanged(duration) => element.playback_duration_changed(duration),
             PlayerEvent::EndOfStream => element.playback_end(cx),
@@ -4426,6 +4669,22 @@ impl HTMLMediaElementEventHandler {
             PlayerEvent::SeekDone(position) => element.playback_seek_done(cx, position),
             PlayerEvent::StateChanged(ref state) => element.playback_state_changed(cx, state),
             PlayerEvent::VideoFrameUpdated => element.playback_video_frame_updated(cx.no_gc()),
+            // NeoSymbian: MSE answers go to their SourceBuffer (WB7b).
+            PlayerEvent::MseAppendDone(id, result) => {
+                if let Some(buffer) = element.mse_source_buffer(id) {
+                    buffer.append_done(cx, result);
+                }
+            },
+            PlayerEvent::MseInitSegment(id, tracks) => {
+                if let Some(buffer) = element.mse_source_buffer(id) {
+                    buffer.init_segment_received(cx, tracks);
+                }
+            },
+            PlayerEvent::MseRemoveDone(id, buffered) => {
+                if let Some(buffer) = element.mse_source_buffer(id) {
+                    buffer.remove_done(cx, buffered);
+                }
+            },
         }
     }
 }

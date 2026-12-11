@@ -401,6 +401,8 @@ impl HTMLIFrameElement {
             self.sandboxing_flag_set(),
         );
         load_data.destination = Destination::IFrame;
+        // NeoSymbian (browser WB8e): the cookie rule needs the frame's top-level site
+        load_data.top_level_site = document.determine_the_network_partition_key();
         load_data.policy_container = Some(window.as_global_scope().policy_container());
         load_data.srcdoc = String::from(
             self.upcast::<Element>()
@@ -522,6 +524,8 @@ impl HTMLIFrameElement {
             self.sandboxing_flag_set(),
         );
         load_data.destination = Destination::IFrame;
+        // NeoSymbian (browser WB8e): the cookie rule needs the frame's top-level site
+        load_data.top_level_site = document.determine_the_network_partition_key();
         load_data.policy_container = Some(window.as_global_scope().policy_container());
         if propagate_encoding_to_child_document {
             load_data.container_document_encoding = Some(document.encoding());
@@ -582,6 +586,8 @@ impl HTMLIFrameElement {
         );
         load_data.is_initial_about_blank = true;
         load_data.destination = Destination::IFrame;
+        // NeoSymbian (browser WB8e): the cookie rule needs the frame's top-level site
+        load_data.top_level_site = document.determine_the_network_partition_key();
         load_data.policy_container = Some(window.as_global_scope().policy_container());
 
         // Step 7. Let navigable be a new navigable.

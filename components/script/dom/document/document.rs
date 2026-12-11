@@ -927,7 +927,7 @@ impl Document {
             .remove(&Dom::from_ref(element));
     }
 
-    fn clean_up_media_elements(&self, no_gc: &NoGC) {
+    pub(crate) fn clean_up_media_elements(&self, no_gc: &NoGC) {
         let media_elements: Vec<DomRoot<HTMLMediaElement>> = self
             .active_media_elements
             .borrow()
@@ -1675,6 +1675,8 @@ impl Document {
     /// Return whether scripting is enabled or not
     /// <https://html.spec.whatwg.org/multipage/#concept-n-script>
     pub(crate) fn scripting_enabled(&self) -> bool {
+        // NeoSymbian (browser WB8e): the browser's JavaScript switch ("a user agent can also disable scripting")
+        pref!(dom_scripting_enabled) &&
         // Scripting is enabled for a node node if node's node document's browsing context is non-null,
         // and scripting is enabled for node's relevant settings object.
         self.has_browsing_context() &&
@@ -3222,7 +3224,19 @@ impl Document {
 
     /// <https://html.spec.whatwg.org/multipage/#cookie-averse-document-object>
     pub(crate) fn is_cookie_averse(&self) -> bool {
-        !self.has_browsing_context || !url_has_network_scheme(&self.url())
+        !self.has_browsing_context ||
+            !url_has_network_scheme(&self.url()) ||
+            self.is_third_party_for_cookies()
+    }
+
+    /// NeoSymbian (browser WB8e): under the cookie rule "block third-party", a document whose site differs from its
+    /// top-level site gets no `document.cookie` (net's http_loader does the same for its requests).
+    fn is_third_party_for_cookies(&self) -> bool {
+        pref!(network_cookies_block_third_party) &&
+            !self.window().is_top_level() &&
+            self
+                .determine_the_network_partition_key()
+                .is_some_and(|top| top.is_third_party(&self.url()))
     }
 
     pub(crate) fn custom_element_registry(&self) -> Option<DomRoot<CustomElementRegistry>> {

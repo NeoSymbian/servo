@@ -167,7 +167,8 @@ impl GenericDrawTarget for VelloCPUDrawTarget {
         let size = size.cast();
         let settings = RenderSettings {
             num_threads: worker_thread_count(&size),
-            ..Default::default()
+            // NeoSymbian: not `..Default::default()`, which unwraps available_parallelism() (unsupported there)
+            level: vello_cpu::Level::try_detect().unwrap_or(vello_cpu::Level::baseline()),
         };
         let ctx = vello_cpu::RenderContext::new_with(size.width, size.height, settings);
         Self {

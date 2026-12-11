@@ -143,8 +143,8 @@ inventory = "0.3.24"
 ipc-channel = "0.23"
 itertools = "0.15"
 jni = "0.22"
-# NeoSymbian: SpiderMonkey without Intl and with libz-rs, as the NeoSymbian/mozjs fork builds it (docs browser-js.md)
-js = { package = "mozjs", version = "=0.26.13", default-features = false, features = ["libz-rs"] }
+# NeoSymbian: SpiderMonkey with Intl (its ICU data a file on Z:, cut to en/hy/ru: the mozjs fork, WB8a) and libz-rs
+js = { package = "mozjs", version = "=0.26.13", default-features = false, features = ["intl", "libz-rs"] }
 k12 = "0.5"
 keccak = "0.2"
 keyboard-types = { version = "0.8.3", features = ["serde", "webdriver"] }

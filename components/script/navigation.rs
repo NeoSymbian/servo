@@ -240,7 +240,9 @@ impl InProgressLoad {
             is_nested_browsing_context: self.parent_info.is_some(),
             insecure_requests_policy,
             has_trustworthy_ancestor_origin: self.load_data.has_trustworthy_ancestor_origin,
-            network_partition_key: None,
+            // NeoSymbian (browser WB8e): a frame's top-level site, for the cookie rule; a top-level navigation is
+            // its own top-level site (None: always first-party)
+            network_partition_key: self.parent_info.and(self.load_data.top_level_site.clone()),
         };
 
         let mut request_builder = RequestBuilder::new(

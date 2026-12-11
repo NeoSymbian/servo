@@ -3488,7 +3488,7 @@ impl Window {
         } else {
             Some(self.IsSecureContext())
         };
-        LoadData::new(
+        let mut load_data = LoadData::new(
             LoadOrigin::Script(self.origin().snapshot()),
             url,
             source_document.about_base_url(),
@@ -3499,7 +3499,10 @@ impl Window {
             Some(source_document.insecure_requests_policy()),
             source_document.has_trustworthy_ancestor_origin(),
             source_document.creation_sandboxing_flag_set_considering_parent_iframe(),
-        )
+        );
+        // NeoSymbian (browser WB8e): a frame it navigates gets this top-level site (unused for a top-level target)
+        load_data.top_level_site = source_document.determine_the_network_partition_key();
+        load_data
     }
 
     /// Handle a potential change to the [`ViewportDetails`] of this [`Window`],

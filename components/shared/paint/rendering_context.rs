@@ -84,6 +84,17 @@ pub trait RenderingContext {
     fn refresh_driver(&self) -> Option<Rc<dyn RefreshDriver>> {
         None
     }
+    /// NeoSymbian (browser WB9b): a WebRender compositor of the embedder's own, used instead of WebRender drawing the
+    /// picture-cache tiles into the default framebuffer with GL (SWGL's threaded `SwCompositor`, which blits them
+    /// wherever the embedder says). Asked once, when WebRender starts. Default `None`: WebRender draws.
+    fn webrender_compositor(&self) -> Option<webrender::CompositorConfig> {
+        None
+    }
+    /// NeoSymbian (browser WB9b): the next frame must composite the whole view, not only what changed (the embedder's
+    /// compositor moved its target). Asked before each render.
+    fn needs_full_composite(&self) -> bool {
+        false
+    }
 }
 
 /// A rendering context that uses the Surfman library to create and manage

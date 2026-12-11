@@ -80,6 +80,9 @@ pub(crate) struct Painter {
     /// The [`RenderingContext`] instance that webrender targets, which is the viewport.
     pub(crate) rendering_context: Rc<dyn RenderingContext>,
 
+    /// NeoSymbian (browser WB9b): WebRender composites through the rendering context's own compositor.
+    own_compositor: bool,
+
     /// The ID of this painter.
     pub(crate) painter_id: PainterId,
 
@@ -234,6 +237,10 @@ impl Painter {
                 .expect("Unable to initialize WebRender worker pool."),
         ));
 
+        // NeoSymbian (browser WB9b): the embedder's compositor, if it has one; it clears what it composites itself
+        let compositor_config = rendering_context.webrender_compositor();
+        let own_compositor = compositor_config.is_some();
+
         let painter_id = PainterId::next();
         let (mut webrender_renderer, webrender_api_sender) = webrender::create_webrender_instance(
             webrender_gl.clone(),
@@ -254,7 +261,8 @@ impl Painter {
                 enable_aa: pref!(gfx_text_antialiasing_enabled),
                 enable_subpixel_aa: pref!(gfx_subpixel_text_antialiasing_enabled),
                 allow_texture_swizzling: pref!(gfx_texture_swizzling_enabled),
-                enable_dithering: true,
+                // NeoSymbian: SWGL builds no DITHERING shader variants (ps_quad_gradient_DITHERING missing = assert)
+                enable_dithering: !software_webrender,
                 clear_caches_with_quads: !software_webrender,
                 clear_color,
                 upload_method,
@@ -266,6 +274,7 @@ impl Painter {
                 render_backend_hooks: Some(Box::new(BoostWebRenderThread)),
                 scene_builder_hooks: Some(Box::new(BoostWebRenderThread)),
                 shared_font_namespace: Some(painter_id.into()),
+                compositor_config: compositor_config.unwrap_or_default(),
                 ..Default::default()
             },
             None,
@@ -286,6 +295,7 @@ impl Painter {
             embedder_to_constellation_sender,
             webview_renderers: Default::default(),
             rendering_context,
+            own_compositor,
             needs_repaint: Cell::default(),
             pending_frames: Default::default(),
             screenshot_taker: Default::default(),
@@ -438,9 +448,16 @@ impl Painter {
 
                 // Paint the scene.
                 // TODO(gw): Take notice of any errors the renderer returns!
-                self.clear_background();
+                // NeoSymbian (WB9b): an own compositor clears what it composites (the default framebuffer may be
+                // the embedder's screen, keeping what didn't change)
+                if !self.own_compositor {
+                    self.clear_background();
+                }
                 let t2 = std::time::Instant::now();
                 if let Some(renderer) = self.webrender_renderer.as_mut() {
+                    if self.rendering_context.needs_full_composite() {
+                        renderer.force_redraw();
+                    }
                     let size = self.rendering_context.size2d().to_i32();
                     let results = renderer.render(size, 0 /* buffer_age */).ok();
                     // NeoSymbian (browser WB5b): where a frame's time goes, with pref paint_timing_log

@@ -473,7 +473,7 @@ impl FetchResponseListener for ModuleContext {
         response: Result<(), NetworkError>,
         timing: ResourceFetchTiming,
     ) {
-        let (_url, module_type) = &self.module_request;
+        let (url, module_type) = &self.module_request;
 
         if !global.is::<WorkletGlobalScope>() {
             network_listener::submit_timing(cx, global, &self, &response, &timing);
@@ -482,7 +482,13 @@ impl FetchResponseListener for ModuleContext {
         // Step 1. If any of the following are true: bodyBytes is null or failure; or response's
         // status is not an ok status, then:
         if let (Err(error), _) | (_, Err(error)) = (response.as_ref(), self.status.as_ref()) {
-            error!("Fetching module script failed {:?}", error);
+            // NeoSymbian: and which script (NEOWEBE's log cuts lines at 240 bytes)
+            let url = url.as_str();
+            error!(
+                "Fetching module script failed {:?} {}",
+                error,
+                &url[..url.floor_char_boundary(120)]
+            );
             // Step 1.1. Let callbacks be moduleMap[(url, moduleType)].
             // Step 1.2. Remove moduleMap[(url, moduleType)].
             let Some(ModuleStatus::Fetching(callbacks)) = global.with_module_map(|module_map| {

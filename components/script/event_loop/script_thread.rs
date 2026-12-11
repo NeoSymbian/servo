@@ -671,6 +671,10 @@ impl ScriptThread {
         container: Option<&Element>,
         initial_insertion: Option<bool>,
     ) -> bool {
+        // NeoSymbian (browser WB8e): no javascript: URLs with the browser's JavaScript switch off
+        if !pref!(dom_scripting_enabled) {
+            return false;
+        }
         // Step 6. If the result of should navigation request of type be blocked by Content
         // Security Policy? given request and cspNavigationType is "Blocked", then return.
         if !Self::can_navigate_to_javascript_url(
@@ -3268,6 +3272,10 @@ impl ScriptThread {
             if let Some(parser) = document.get_current_parser() {
                 parser.abort(cx, AbortReason::PipelineExited);
             }
+
+            // NeoSymbian: stop the page's media players. Exiting skips the document's unload, so a closed tab's
+            // players (and their audio) lived on until a garbage collection that may never come.
+            document.clean_up_media_elements(cx.no_gc());
 
             if !document.window_detached() {
                 debug!("{pipeline_id}: Shutting down layout");
