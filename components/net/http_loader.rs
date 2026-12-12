@@ -2192,6 +2192,9 @@ async fn http_network_fetch(
 
     // Step 1: Let request be fetchParams’s request.
     let request = &mut fetch_params.request;
+    // NeoSymbian (browser WB10f): this fetch in its load's phases, until its body ends (or it fails)
+    let mut load_fetch =
+        profile_traits::loadstats::Fetch::start(matches!(request.destination, Destination::Document));
 
     // TODO Step 2. If request’s client is offline, then return a network error.
 
@@ -2297,6 +2300,7 @@ async fn http_network_fetch(
             (response_stream, msg)
         },
     };
+    load_fetch.first_byte();
 
     let request = &mut fetch_params.request;
 
@@ -2418,6 +2422,7 @@ async fn http_network_fetch(
         response_stream
             .into_body()
             .try_fold(response_body, move |response_body_accumulator, chunk| {
+                load_fetch.body(chunk.len());
                 if cancellation_listener.cancelled() {
                     *response_body_accumulator.lock() = ResponseBody::Done(vec![]);
                     let _ = done_sender.send(Data::Cancelled);
