@@ -18,6 +18,7 @@ use hyper::body::Bytes;
 use hyper::rt::Executor;
 use hyper_rustls::{HttpsConnector as HyperRustlsHttpsConnector, MaybeHttpsStream};
 use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::dns::{GaiAddrs, GaiResolver, Name};
 use hyper_util::client::legacy::connect::proxy::Tunnel;
 use hyper_util::client::legacy::connect::{
     Connected, Connection, HttpConnector as HyperHttpConnector,
@@ -30,6 +31,7 @@ use rustls::client::{ClientConnection, EchStatus};
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
+use servo_base::cross_process_instant::CrossProcessInstant;
 use servo_config::pref;
 use tokio::net::TcpStream;
 use tower::Service;
@@ -44,12 +46,36 @@ pub const ALPN_H2: &str = "h2";
 
 #[derive(Clone)]
 pub struct ServoHttpConnector {
-    inner: HyperHttpConnector,
+    inner: HyperHttpConnector<TimedResolver>,
+}
+
+/// NeoSymbian (browser WB10f): getaddrinfo's lookups (hyper's default resolver), timed for each load's phases.
+#[derive(Clone)]
+pub struct TimedResolver(GaiResolver);
+
+impl Service<Name> for TimedResolver {
+    type Response = GaiAddrs;
+    type Error = io::Error;
+    type Future = std::pin::Pin<Box<dyn Future<Output = Result<GaiAddrs, io::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), io::Error>> {
+        self.0.poll_ready(cx)
+    }
+
+    fn call(&mut self, name: Name) -> Self::Future {
+        let start = CrossProcessInstant::now();
+        let lookup = self.0.call(name);
+        Box::pin(async move {
+            let addrs = lookup.await;
+            profile_traits::loadstats::lookup(start);
+            addrs
+        })
+    }
 }
 
 impl ServoHttpConnector {
     fn new() -> ServoHttpConnector {
-        let mut inner = HyperHttpConnector::new();
+        let mut inner = HyperHttpConnector::new_with_resolver(TimedResolver(GaiResolver::new()));
         inner.enforce_http(false);
         inner.set_happy_eyeballs_timeout(None);
         inner.set_connect_timeout(Some(Duration::from_secs(pref!(network_connection_timeout))));
@@ -288,10 +314,19 @@ where
     }
 
     fn call(&mut self, dst: Destination) -> Self::Future {
+        let start = CrossProcessInstant::now();
         let future = self.inner.call(dst);
         Box::pin(async move {
             let stream = future.await.map_err(|error| -> BoxError { error })?;
-            Ok(InstrumentedStream::from_maybe_https_stream(stream))
+            let stream = InstrumentedStream::from_maybe_https_stream(stream);
+            // NeoSymbian (browser WB10f): a new connection (lookup, TCP, TLS) in its load's phases
+            let h2 = stream
+                .tls_info
+                .borrow()
+                .as_ref()
+                .is_some_and(|tls| tls.alpn_protocol.as_deref() == Some(ALPN_H2));
+            profile_traits::loadstats::connected(start, h2);
+            Ok(stream)
         })
     }
 }

@@ -35,6 +35,10 @@ where
     D: DomTypes,
 {
     let settings_stack = <D as DomHelpers<D>>::settings_stack();
+    // NeoSymbian (browser WB10f): the outermost run's time (with its microtask checkpoint) for each load's phases
+    let _run = settings_stack
+        .with(|stack| stack.borrow().is_empty())
+        .then(profile_traits::loadstats::ScriptRun::start);
     let _span = settings_stack.with(|stack| {
         trace!("Prepare to run script with {:p}", global);
         let mut stack = stack.borrow_mut();
