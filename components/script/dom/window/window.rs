@@ -2974,15 +2974,18 @@ impl Window {
     /// Block layout for this `Window` until parsing is done. If parsing takes a long time,
     /// we want to layout anyway, so schedule a moment in the future for when layouts are
     /// allowed even though parsing isn't finished and we havne't sent a load event.
-    pub(crate) fn prevent_layout_until_load_event(&self) {
+    /// NeoSymbian (browser WB10k): true only for the document's first `<body>`, so a body a script puts in later
+    /// (a reading view) doesn't tell the embedder the page is loading again.
+    pub(crate) fn prevent_layout_until_load_event(&self) -> bool {
         // If we have already started parsing or have already fired a load event, then
         // don't delay the first layout any longer.
         if !matches!(self.layout_blocker.get(), LayoutBlocker::WaitingForParse) {
-            return;
+            return false;
         }
 
         self.layout_blocker
             .set(LayoutBlocker::Parsing(Instant::now()));
+        true
     }
 
     /// Inform the [`Window`] that layout is allowed either because `load` has happened
