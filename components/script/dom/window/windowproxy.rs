@@ -947,7 +947,9 @@ impl WindowProxy {
             ))
         } else if let Some(parent_proxy) = self.parent() {
             // Step 4. Assert: parentDoc is fully active.
-            assert!(parent_proxy.currently_active().is_some());
+            // NeoSymbian (browser WB10f): as above, a parent in another script thread that is no longer active (its
+            // page left for another in the same tab) gives None, not a panic of the script thread
+            parent_proxy.currently_active()?;
             parent_proxy.document_origin_and_internal_ancestor_origin_objects_list()
         } else {
             None
