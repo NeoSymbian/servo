@@ -1543,9 +1543,11 @@ async fn http_network_or_cache_fetch(
     // Step 8.15: If httpRequest’s header list does not contain `User-Agent`, then user agents
     // should append (`User-Agent`, default `User-Agent` value) to httpRequest’s header list.
     if !http_request.headers.contains_key(header::USER_AGENT) {
+        // NeoSymbian (browser WB10d): a host with its own agent (pref user_agent_overrides) gets that one
+        let agent = servo_config::prefs::user_agent_for(http_request.current_url().host_str());
         http_request
             .headers
-            .typed_insert::<UserAgent>(context.user_agent.parse().unwrap());
+            .typed_insert::<UserAgent>(agent.parse().unwrap());
     }
 
     // Steps 8.16 to 8.18
@@ -2190,6 +2192,9 @@ async fn http_network_fetch(
 
     // Step 1: Let request be fetchParams’s request.
     let request = &mut fetch_params.request;
+    // NeoSymbian (browser WB10f): this fetch in its load's phases, until its body ends (or it fails)
+    let mut load_fetch =
+        profile_traits::loadstats::Fetch::start(matches!(request.destination, Destination::Document));
 
     // TODO Step 2. If request’s client is offline, then return a network error.
 
@@ -2295,6 +2300,7 @@ async fn http_network_fetch(
             (response_stream, msg)
         },
     };
+    load_fetch.first_byte();
 
     let request = &mut fetch_params.request;
 
@@ -2416,6 +2422,7 @@ async fn http_network_fetch(
         response_stream
             .into_body()
             .try_fold(response_body, move |response_body_accumulator, chunk| {
+                load_fetch.body(chunk.len());
                 if cancellation_listener.cancelled() {
                     *response_body_accumulator.lock() = ResponseBody::Done(vec![]);
                     let _ = done_sender.send(Data::Cancelled);

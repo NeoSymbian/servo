@@ -223,5 +223,7 @@ pub fn send_profile_data(
     start_time: CrossProcessInstant,
     end_time: CrossProcessInstant,
 ) {
+    // NeoSymbian (browser WB10f): each load's phases, with or without a time profiler
+    crate::loadstats::profiled(category, &meta, start_time, end_time);
     profiler_chan.send(ProfilerMsg::Time((category, meta), (start_time, end_time)));
 }

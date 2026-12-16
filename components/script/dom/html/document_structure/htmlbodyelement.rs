@@ -127,8 +127,8 @@ impl VirtualMethods for HTMLBodyElement {
         }
 
         let window = self.owner_window();
-        window.prevent_layout_until_load_event();
-        if window.is_top_level() {
+        // NeoSymbian (browser WB10k): HeadParsed for the first body only, not one a script adds after the load
+        if window.prevent_layout_until_load_event() && window.is_top_level() {
             window.send_to_embedder(EmbedderMsg::NotifyLoadStatusChanged(
                 window.webview_id(),
                 LoadStatus::HeadParsed,

@@ -21,7 +21,7 @@ pub mod threadpool;
 mod unicode_block;
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter};
+use std::io::BufReader;
 use std::path::Path;
 
 use log::{trace, warn};
@@ -56,16 +56,39 @@ pub fn write_json_to_file<T>(data: &T, config_dir: &Path, filename: &str)
 where
     T: Serialize,
 {
-    let path = config_dir.join(filename);
-    let display = path.display();
+    write_json_to_file_if_changed(data, config_dir, filename, &mut Vec::new());
+}
 
-    let mut file = match File::create(&path) {
-        Err(why) => panic!("couldn't create {}: {}", display, why),
-        Ok(file) => file,
+/// NeoSymbian (browser WB10d): write `data` as `filename` only when its JSON differs from `last` (what the previous
+/// call wrote, kept there). The file is written beside and then renamed over the old one, so a process killed while
+/// writing keeps the old file; a failure is logged, never a panic (the engine saves while it runs).
+pub fn write_json_to_file_if_changed<T>(
+    data: &T,
+    config_dir: &Path,
+    filename: &str,
+    last: &mut Vec<u8>,
+) where
+    T: Serialize,
+{
+    let json = match serde_json::to_vec(data) {
+        Ok(json) => json,
+        Err(why) => {
+            warn!("couldn't serialize {filename}: {why}");
+            return;
+        },
     };
-    let mut writer = BufWriter::new(&mut file);
-    serde_json::to_writer_pretty(&mut writer, data).expect("Could not serialize to file");
-    trace!("successfully wrote to {display}");
+    if json == *last {
+        return;
+    }
+    let path = config_dir.join(filename);
+    let new = config_dir.join(format!("{filename}.new"));
+    match std::fs::write(&new, &json).and_then(|()| std::fs::rename(&new, &path)) {
+        Ok(()) => {
+            trace!("successfully wrote to {}", path.display());
+            *last = json;
+        },
+        Err(why) => warn!("couldn't write {}: {why}", path.display()),
+    }
 }
 
 /// A struct for denoting the age of messages; prevents race conditions.

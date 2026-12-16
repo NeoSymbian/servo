@@ -11,6 +11,7 @@ use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::thread;
+use std::time::Duration;
 
 use cookie::Cookie;
 use embedder_traits::GenericEmbedderProxy;
@@ -168,6 +169,7 @@ pub fn new_core_resource_thread(
                 ignore_certificate_errors,
                 cancellation_listeners: Default::default(),
                 cookie_listeners: Default::default(),
+                cookies_saved: Default::default(),
             };
 
             mem_profiler_chan.run_with_memory_reporting(
@@ -198,6 +200,8 @@ struct ResourceChannelManager {
     ignore_certificate_errors: bool,
     cancellation_listeners: FxHashMap<RequestId, Weak<CancellationListener>>,
     cookie_listeners: FxHashMap<CookieStoreId, GenericCallback<CookieAsyncResponse>>,
+    /// NeoSymbian (browser WB10d): the cookie jar as last saved; its lock keeps the saver and Exit from writing at once
+    cookies_saved: Arc<Mutex<Vec<u8>>>,
 }
 
 /// This returns a tuple HttpState and a private HttpState.
@@ -271,6 +275,29 @@ impl ResourceChannelManager {
             self.ignore_certificate_errors,
             embedder_proxy,
         );
+
+        // NeoSymbian (browser WB10d): save the cookie jar every 15 s when it changed, not only at a clean exit: an
+        // engine that is killed, crashes or takes too long to shut down kept no sign-in made since it started
+        if let Some(config_dir) = self.config_dir.clone() {
+            let state = Arc::downgrade(&public_http_state);
+            let saved = self.cookies_saved.clone();
+            let _ = thread::Builder::new()
+                .name("CookieSaver".to_owned())
+                .spawn(move || {
+                    loop {
+                        thread::sleep(Duration::from_secs(15));
+                        let Some(state) = state.upgrade() else { break };
+                        let jar = state.cookie_jar.read().clone();
+                        drop(state);
+                        servo_base::write_json_to_file_if_changed(
+                            &jar,
+                            &config_dir,
+                            "cookie_jar.json",
+                            &mut saved.lock(),
+                        );
+                    }
+                });
+        }
 
         let mut rx_set = GenericReceiverSet::new();
         let private_id = rx_set.add(private_receiver);
@@ -671,7 +698,13 @@ impl ResourceChannelManager {
                     let auth_cache = http_state.auth_cache.read();
                     servo_base::write_json_to_file(&*auth_cache, config_dir, "auth_cache.json");
                     let jar = http_state.cookie_jar.read();
-                    servo_base::write_json_to_file(&*jar, config_dir, "cookie_jar.json");
+                    // NeoSymbian (browser WB10d): through the saver's lock, and only when changed
+                    servo_base::write_json_to_file_if_changed(
+                        &*jar,
+                        config_dir,
+                        "cookie_jar.json",
+                        &mut self.cookies_saved.lock(),
+                    );
                     let hsts = http_state.hsts_list.read();
                     servo_base::write_json_to_file(&*hsts, config_dir, "hsts_list.json");
                 }

@@ -11,6 +11,7 @@
 pub mod generic_callback;
 pub mod generic_channel;
 pub mod ipc;
+pub mod loadstats;
 pub mod mem;
 pub mod time;
 
