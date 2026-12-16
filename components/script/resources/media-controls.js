@@ -53,7 +53,7 @@
   const MEDIUM = 240;
   const MENU_H = 280; // the bar (56) + the speed list (212) + a margin
   const HIDE_MS = 3000;
-  const DOUBLE_TAP_MS = 300;
+  const DOUBLE_TAP_MS = 500; // the Pixel: Servo makes the click at touchend, so two quick taps land ~450 ms apart
   const JUMP_S = 10;
   const SPEEDS = [0.5, 1, 1.25, 1.5, 2];
 
