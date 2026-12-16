@@ -375,8 +375,12 @@
         button.setAttribute("aria-label", this.state == PLAYING ? "Pause" : "Play");
       }
       if (e.bigPlay) {
-        // the middle one while it waits for the user; buffering shows the spinner there instead
-        e.bigPlay.classList.toggle("hidden", this.state == PLAYING || this.state == BUFFERING);
+        // the middle one while it waits for the user (small players have no other: there it pauses too, shown by a
+        // tap); buffering shows the spinner there instead
+        e.bigPlay.classList.toggle(
+          "hidden",
+          this.state == BUFFERING || (this.state == PLAYING && this.size != "small")
+        );
         e.spinner.classList.toggle("hidden", this.state != BUFFERING);
       }
 
