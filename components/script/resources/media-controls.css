@@ -1,73 +1,326 @@
+/* NeoSymbian (browser WB10l): the controls drawn over the picture, like NEOWEB's full-screen ones (br2-video):
+ * a dark gradient at the bottom, white line glyphs (neoui's, Apache-2.0), an accent seek bar, a big play button in
+ * the middle when paused, hidden 3 s into playing and shown again by a tap. Three sizes by the player's width:
+ * wide (one row), medium (the seek bar on its own row), small (only play and full screen). */
+
 .root {
-  display: flex;
-  flex-direction: column;
+  position: relative;
   height: 100%;
+  font: 600 13px sans-serif;
+  color: #ffffff;
 }
 
 .cue-container {
-  flex: 1;
-  align-self: stretch;
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
 }
 
 .controls-container {
-  flex: 1;
-  max-height: 40px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  overflow: hidden;
 }
 
-.controls {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  background-color: rgba(26,26,26,.8);
-  color: #ffffff;
-  align-items: center;
-  justify-content: space-between;
+.controls-container.audio {
+  background-color: #1b1e23;
+  border-radius: 12px;
 }
 
-button {
-  display: inline-block;
-  width: 24px;
-  height: 24px;
-  min-width: var(--button-size);
-  min-height: var(--button-size);
-  border: 0;
-  margin: 6px;
-  background-color: transparent;
-  background-repeat: no-repeat;
-  background-position: center;
+.overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
 }
 
 .hidden {
+  display: none !important;
+}
+
+button {
+  display: block;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 22px;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 24px 24px;
+}
+
+button:active {
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+/* the bottom: gradient, then the seek bar and the buttons */
+.bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 24px 6px 2px 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.8));
+  transition: opacity 0.25s;
+}
+
+.audio .bar {
+  top: 0;
+  padding: 0 6px;
+  background: none;
+}
+
+.time {
+  flex: none;
+  padding: 0 6px;
+  white-space: nowrap;
+  line-height: 44px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.wide .spacer {
   display: none;
 }
 
-.playing {
-  background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAALElEQVR4AWMYQeD///8KQOwAxQq4xQkb1PAfARpwiQ9Kg0YNGjWI8iwycgAA8BVdyMCA4SwAAAAASUVORK5CYII=") no-repeat;
+/* the seek bar: a 28px touch strip holding the 4px track, the buffered part, the played part and the knob */
+.seek {
+  position: relative;
+  flex: 1;
+  min-width: 60px;
+  height: 28px;
+  margin: 0 8px;
 }
 
-.paused {
-  background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAATklEQVR4AWMYgeD///8C1DLoARA7UG4QAqynyHX/UcF7II6n3CAE2A/ECpQbhHBdPTUM+gDEDZQadIB8ryFckUBpYG8ARf/AJ0i4K0YBAOu3zFnxHnpDAAAAAElFTkSuQmCC") no-repeat;
+.track,
+.buffered,
+.played {
+  position: absolute;
+  left: 0;
+  top: 12px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.track {
+  right: 0;
+  background-color: rgba(255, 255, 255, 0.25);
+}
+
+.buffered {
+  width: 0;
+  background-color: rgba(255, 255, 255, 0.44);
+}
+
+.played {
+  width: 0;
+  background-color: #3d8bfd;
+}
+
+.knob {
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  border-radius: 8px;
+  background-color: #ffffff;
+}
+
+.live .seek {
+  visibility: hidden;
+}
+
+/* medium: the seek bar on its own row above the buttons */
+.medium .seek {
+  order: -1;
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* small: the big play button and full screen only */
+.small .bar > * {
+  display: none;
+}
+
+.small .bar > .fullscreen,
+.small .bar > .exit-fullscreen {
+  display: block;
+  margin: 0 0 4px auto;
+  background-color: rgba(0, 0, 0, 0.45);
+}
+
+.small .bar {
+  padding-top: 0;
+  background: none;
+}
+
+.big {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  border-radius: 32px;
+  background-color: rgba(0, 0, 0, 0.45);
+  background-size: 32px 32px;
+  transition: opacity 0.25s;
+}
+
+/* 3 s into playing (no tap since): only the picture */
+.idle .bar,
+.idle .big {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* buffering: a turning ring in the middle */
+.spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border: 4px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #ffffff;
+  border-radius: 24px;
+  box-sizing: border-box;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* a double tap on either side: back or forward 10 s */
+.ripple {
+  position: absolute;
+  top: 50%;
+  width: 88px;
+  height: 88px;
+  margin-top: -44px;
+  border-radius: 44px;
+  background-color: rgba(255, 255, 255, 0.18);
+  text-align: center;
+  line-height: 88px;
+  font-size: 15px;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+
+.ripple.back {
+  left: 12%;
+}
+
+.ripple.ahead {
+  right: 12%;
+}
+
+.ripple.on {
+  opacity: 1;
+}
+
+/* playback speed */
+.menu {
+  position: absolute;
+  right: 8px;
+  bottom: 56px;
+  min-width: 112px;
+  padding: 6px 0;
+  border-radius: 12px;
+  background-color: #1b1e23;
+}
+
+.audio .menu {
+  bottom: auto;
+  top: 4px;
+}
+
+/* a short player: the speeds as one row along the top */
+.menu.row {
+  top: 8px;
+  bottom: auto;
+  left: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
+  padding: 0 4px;
+}
+
+.menu.row > div {
+  padding: 0 6px;
+  font-size: 13px;
+}
+
+.menu > div {
+  padding: 0 16px;
+  line-height: 40px;
+  font-weight: 400;
+  font-size: 14px;
+}
+
+.menu > div.on {
+  color: #3d8bfd;
+  font-weight: 600;
+}
+
+.playing {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M6.5 5h3.6v14H6.5zM13.9 5h3.6v14h-3.6z' fill='%23ffffff'/></svg>");
+}
+
+.paused,
+.buffering {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z' fill='%23ffffff'/></svg>");
 }
 
 .ended {
-  background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAQAAAD8x0bcAAAArElEQVR4AbWRIQ7CQBBFR7QBhcYRFKISVwQcgfsgmiDq8S22BgkGAxwBJBp0BSEkhOaxYs2wW6jhjZn8eeqPfEJbfkHItoECDRRgQq9eSrBQsWLgl1rsAJgyo+TG6IsmBrocudKp1ew25MVcNG5PHDjr05i+oy946qCkcKSCUgdrLgQqCUyy0VIMJE5rsWjIqUgJbfcpFUvfUzLgzsnMA8gIxQcROXszOZH8hTfry4rnukG7bgAAAABJRU5ErkJggg==") no-repeat;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M19.4 12a7.4 7.4 0 1 1-2.2-5.2'/><path d='M19.6 4.4v4.2h-4.2'/></g></svg>");
 }
 
 .volumeup {
-  background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAQAAAD8x0bcAAAAi0lEQVR4AWOgNfh/4n/Yfybc0g1gcs////8P/RfCoeT/fyjL9v+H/1f+c2NTAgRwnun/v/+nYCoBAzB7yX9GILni/8//IjBpFAAVyQKSLkA6BJ+i3UBSDEiX4lO0C6qoDJ+iTCDpCqRDCTl8JdDhooSDYDL+wLT7/xEYmDz4omU3ZrRgKj0NjmCqAwANy7W0uf6FTQAAAABJRU5ErkJggg==") no-repeat;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M4 9.5h3.4L12 5.4v13.2l-4.6-4.1H4z'/><path d='M15.4 9.2a4 4 0 0 1 0 5.6'/></g></svg>");
 }
 
 .muted {
-  background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAQAAAD8x0bcAAAAy0lEQVR4AayRtUICUBRA7a7Jye5RF7u+wM4vsF2s0e7O37BzkZqZ+AF2WGk4XLqZeO/dPq/TUtuoZSki7mIgFloFlv3+icgOoKE8GlsH1sVOgOgy9jGjpzIuRjqv/rgNI3/hQCuD0t+8WK7Eywx6NfSGIAX+5t90CwOF5ODgNj4EO2TzxbDkdXwlgmCdLOolr+UlEbTn37QAK0fRBz8BAImvEYwMnmiJfdRzHxTAYoAQJjqPWWxJMf+3vHEAzCf+8A4avXYR9xSpm5QAaOvUDhZuhCsAAAAASUVORK5CYII=") no-repeat;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M4 9.5h3.4L12 5.4v13.2l-4.6-4.1H4z'/><path d='M15.5 9.5l5 5M20.5 9.5l-5 5'/></g></svg>");
+}
+
+.more {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='%23ffffff'><circle cx='12' cy='5.5' r='1.6'/><circle cx='12' cy='12' r='1.6'/><circle cx='12' cy='18.5' r='1.6'/></g></svg>");
 }
 
 .fullscreen {
-  background: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAABGdBTUEAALGPC/xhBQAAAa1JREFUSA3Vlj1Ow0AQhW1OAFUaKmoqOEAklCIlJQ3nyBFyBahc0IAEEnUUunQWVLiloqEKNzDfmJ2V7Z1JlpKRRrt+82bezq7/yrZtH4qiOMUt2wJelWX5aQXJnYDf4UdWHOyjgFTjlm0Bz53ECAsHF65lzUFkDiffXM5Y+esQTq8CZ0ZEchLzBF5gviVsBwgiz2aYvrwtuiFWmkkjEN7S2h+wpn8Gso/ViLhXBP64+COYnkkUiAdqJLgiHhdcD74TWAnQ79pL/AsniGxki+ReTswQmSuJ2BTvm9klhGPNMUcIur+LMYHYIiiYxcd895oiUy9IbI5n3WlejX+OS/uyDV4bxNzt83IiHorfMortOuRlTLImJCe3EpisXIsz7Syulis53L6ZIhAm8hxs8PigMbeKDwpkcuRpXolAg3evipxE3YVdXGL6qqhVAKwTeZJJzwYr1+I6wrO6rcD1ZTcQ6NXtpjuL7xHRWq5ApQVyRqpJJ+PuRaT2vmiXBOPBZ4icwbmweJ7AIeR1jkjgrOFLTmLSmvy2nCSRX0B+W6755n5ZcXLlGbrHvd+W9x/rQiZUwmH0RgAAAABJRU5ErkJggg==') no-repeat;
+  background-size: 20px 20px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><path d='M1 7V1h6M21 7V1h-6M1 15v6h6M21 15v6h-6' fill='none' stroke='%23ffffff' stroke-width='2'/></svg>");
 }
 
-.fullscreen.fullscreen-active {
-  background:  url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAABGdBTUEAALGPC/xhBQAAAbtJREFUSA3tlj0vBFEUhnd8hFhrE4mPbSREovIfdFQ6hcJ/EJVColP6GRoqhZbEFqKmET2xDSpWYjxncu915u6ZzWS20DjJ6577no/3zL1mqNWwNE1HwKb4g5rrdcjayHo54oxVbG8QAepl0FNphLVBQ6bflZ2ySiLU6+a+3bY/Hq/qA0EEog4m4ieDmwOzwrNazUOPwgQKpfkVWDAEVuHvQAsUDhjqSLKmeIQXKxKQ2Jv8UPY7eejuHJIsEantJ6B6l/glIXsKvOgq/DICT+Rld6IHH9IbEursz8GM5kv68+RdxiKJLibYYr+sOeffJknyqXlyZbhJzTn/g9yuwf9Tf3QC8SUPM8eoMUuXi/vWPJcsuSuac36H3I7BZ98UeQduQGwbcQEJ03ES+3vQ8y7kakkQkQegrYzAKwXyLuQs96K5yDrrYi6r3KZJ2jEicnS2EdwCX8Dbu3P6PcGzT3brCWuvCGTc/BpOPsVyJ0UC2ZkT3wfa8iJErObZZ4BYEyzFzww3DsKF4tsiBNaAPhaZ3PrGxBo9e0PkQP6ajYELIFa5uVejh3+SNn74z0JEjkClyX1zv9Jnxzf/AaCJ561FockLAAAAAElFTkSuQmCC') no-repeat;
+.exit-fullscreen {
+  background-size: 20px 20px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><path d='M1 7h6V1M21 7h-6V1M1 15h6v6M21 15h-6v6' fill='none' stroke='%23ffffff' stroke-width='2'/></svg>");
 }
 
 /* https://w3c.github.io/webvtt/#applying-css-properties */
