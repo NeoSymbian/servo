@@ -501,14 +501,6 @@
         this.poke();
         return;
       }
-      // Servo's first tap on a page can hit the overlay instead of the button inside it (Pixel, 2026-12-16)
-      const big = e.bigPlay && !e.bigPlay.classList.contains("hidden") && e.bigPlay.getBoundingClientRect();
-      if (big && event.clientX >= big.left && event.clientX <= big.right &&
-          event.clientY >= big.top && event.clientY <= big.bottom) {
-        this.playOrPause();
-        this.poke();
-        return;
-      }
       const box = this.media.getBoundingClientRect();
       const x = (event.clientX - box.left) / box.width;
       const side = x < 1 / 3 ? -1 : x > 2 / 3 ? 1 : 0;
