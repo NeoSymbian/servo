@@ -214,6 +214,38 @@ impl MediaFrameRenderer {
     }
 }
 
+impl MediaFrameRenderer {
+    /// The frame for WebRender: its pixels, or a GL frame's external image.
+    fn image_data(&self, frame: &VideoFrame) -> SerializableImageData {
+        if frame.is_gl_texture() {
+            self.external_data(frame)
+        } else {
+            SerializableImageData::Raw(GenericSharedMemory::from_arc_vec(frame.get_data()))
+        }
+    }
+
+    /// A GL frame as an external image: the GLPlayer thread's id for this player, else (NeoSymbian browser GL4, an
+    /// embedder's frames) the frame's texture id.
+    fn external_data(&self, frame: &VideoFrame) -> SerializableImageData {
+        let id = self
+            .glplayer_id
+            .read()
+            .unwrap()
+            .unwrap_or(frame.get_texture_id() as u64);
+        let texture_target = if frame.is_external_oes() {
+            ImageBufferKind::TextureExternal
+        } else {
+            ImageBufferKind::Texture2D
+        };
+        SerializableImageData::External(ExternalImageData {
+            id: ExternalImageId(id),
+            channel_index: 0,
+            image_type: ExternalImageType::TextureHandle(texture_target),
+            normalized_uvs: false,
+        })
+    }
+}
+
 impl Drop for MediaFrameRenderer {
     fn drop(&mut self) {
         self.reset();
@@ -222,8 +254,11 @@ impl Drop for MediaFrameRenderer {
 
 impl VideoFrameRenderer for MediaFrameRenderer {
     fn render(&mut self, frame: VideoFrame) {
+        // NeoSymbian (browser GL4): an embedder's GL frames carry their external image id as the texture id
         if self.player_id.is_none() ||
-            (frame.is_gl_texture() && self.glplayer_id.read().unwrap().is_none())
+            (frame.is_gl_texture() &&
+                self.glplayer_id.read().unwrap().is_none() &&
+                !media::embedder_media())
         {
             return;
         }
@@ -257,6 +292,15 @@ impl VideoFrameRenderer for MediaFrameRenderer {
                         )),
                         None,
                     ));
+                } else if self.glplayer_id.read().unwrap().is_none() {
+                    // NeoSymbian (browser GL4): a new picture behind the same external image: WebRender redraws
+                    // what shows it
+                    updates.push(ImageUpdate::UpdateImage(
+                        current_frame.image_key,
+                        descriptor,
+                        self.external_data(&frame),
+                        None,
+                    ));
                 }
 
                 self.current_frame_holder
@@ -281,31 +325,7 @@ impl VideoFrameRenderer for MediaFrameRenderer {
                 current_frame.width = frame.get_width();
                 current_frame.height = frame.get_height();
 
-                // FIXME: This code is duplicated below this branch
-                let image_data = self
-                    .glplayer_id
-                    .read()
-                    .unwrap()
-                    .filter(|_| frame.is_gl_texture())
-                    .map(|glplayer_id| {
-                        let texture_target = if frame.is_external_oes() {
-                            ImageBufferKind::TextureExternal
-                        } else {
-                            ImageBufferKind::Texture2D
-                        };
-
-                        SerializableImageData::External(ExternalImageData {
-                            id: ExternalImageId(glplayer_id),
-                            channel_index: 0,
-                            image_type: ExternalImageType::TextureHandle(texture_target),
-                            normalized_uvs: false,
-                        })
-                    })
-                    .unwrap_or_else(|| {
-                        SerializableImageData::Raw(GenericSharedMemory::from_arc_vec(
-                            frame.get_data(),
-                        ))
-                    });
+                let image_data = self.image_data(&frame);
 
                 self.current_frame_holder
                     .get_or_insert_with(|| FrameHolder::new(frame.clone()))
@@ -330,30 +350,7 @@ impl VideoFrameRenderer for MediaFrameRenderer {
                     height: frame.get_height(),
                 });
 
-                let image_data = self
-                    .glplayer_id
-                    .read()
-                    .unwrap()
-                    .filter(|_| frame.is_gl_texture())
-                    .map(|glplayer_id| {
-                        let texture_target = if frame.is_external_oes() {
-                            ImageBufferKind::TextureExternal
-                        } else {
-                            ImageBufferKind::Texture2D
-                        };
-
-                        SerializableImageData::External(ExternalImageData {
-                            id: ExternalImageId(glplayer_id),
-                            channel_index: 0,
-                            image_type: ExternalImageType::TextureHandle(texture_target),
-                            normalized_uvs: false,
-                        })
-                    })
-                    .unwrap_or_else(|| {
-                        SerializableImageData::Raw(GenericSharedMemory::from_arc_vec(
-                            frame.get_data(),
-                        ))
-                    });
+                let image_data = self.image_data(&frame);
 
                 self.current_frame_holder = Some(FrameHolder::new(frame));
 

@@ -14,7 +14,7 @@ use log::warn;
 use malloc_size_of_derive::MallocSizeOf;
 use paint_api::{
     ExternalImageSource, WebRenderExternalImageApi, WebRenderExternalImageHandlers,
-    WebRenderImageHandlerType,
+    WebRenderExternalImageIdManager, WebRenderImageHandlerType,
 };
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{self, GenericCallback, GenericReceiver, GenericSender};
@@ -29,6 +29,33 @@ use crate::media_thread::GLPlayerThread;
 ///
 /// This avoid having to establish a depenency on `media` in `*_traits` crates.
 static WINDOW_GL_CONTEXT: Mutex<WindowGLContext> = Mutex::new(WindowGLContext::inactive());
+
+/// NeoSymbian (browser GL4): the embedder's own handler for media images, made when the painter starts: GL video
+/// without the GLPlayer thread (the player hands frames whose texture id is an id from [`embedder_media_id`]).
+static EMBEDDER_MEDIA_HANDLER: Mutex<Option<fn() -> Box<dyn WebRenderExternalImageApi>>> =
+    Mutex::new(None);
+/// NeoSymbian (browser GL4): the painter's external image ids, once the embedder's handler is in.
+static EMBEDDER_MEDIA_IDS: Mutex<Option<WebRenderExternalImageIdManager>> = Mutex::new(None);
+
+/// NeoSymbian (browser GL4): media images go to the handler `make` gives (call before Servo is built).
+pub fn set_embedder_media_handler(make: fn() -> Box<dyn WebRenderExternalImageApi>) {
+    *EMBEDDER_MEDIA_HANDLER.lock().unwrap() = Some(make);
+}
+
+/// NeoSymbian (browser GL4): whether the embedder's handler takes the media images (frames then name their own).
+pub fn embedder_media() -> bool {
+    EMBEDDER_MEDIA_IDS.lock().unwrap().is_some()
+}
+
+/// NeoSymbian (browser GL4): a new external image id for the embedder's media handler; `None` until the painter
+/// installed it.
+pub fn embedder_media_id() -> Option<u64> {
+    EMBEDDER_MEDIA_IDS
+        .lock()
+        .unwrap()
+        .as_mut()
+        .map(|ids| ids.next_id(WebRenderImageHandlerType::Media).0)
+}
 
 /// These are the messages that the GLPlayer thread will forward to
 /// the video player which lives in htmlmediaelement
@@ -144,6 +171,11 @@ impl WindowGLContext {
     }
 
     pub fn initialize_image_handler(external_image_handlers: &mut WebRenderExternalImageHandlers) {
+        if let Some(make) = *EMBEDDER_MEDIA_HANDLER.lock().unwrap() {
+            *EMBEDDER_MEDIA_IDS.lock().unwrap() = Some(external_image_handlers.id_manager());
+            external_image_handlers.set_handler(make(), WebRenderImageHandlerType::Media);
+            return;
+        }
         if !pref!(media_glvideo_enabled) {
             return;
         }
