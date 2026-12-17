@@ -49,6 +49,7 @@ pub fn embedder_media() -> bool {
 
 /// NeoSymbian (browser GL4): a new external image id for the embedder's media handler; `None` until the painter
 /// installed it.
+// shortcut: ids are never given back to the manager (one per player, a few bytes), free them if pages churn players
 pub fn embedder_media_id() -> Option<u64> {
     EMBEDDER_MEDIA_IDS
         .lock()
