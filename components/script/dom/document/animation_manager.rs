@@ -167,7 +167,10 @@ impl AnimationManager {
         }
 
         if servo_config::pref!(paint_timing_log) {
-            neo_animating_line(&sets, self.animating_images.read().node_to_state_map.len());
+            neo_animating_line(
+                sets.values(),
+                self.animating_images.read().node_to_state_map.len(),
+            );
         }
         self.unroot_unused_nodes(&sets);
     }
@@ -798,7 +801,7 @@ pub(crate) static NEO_RAF_CALLBACKS: std::sync::atomic::AtomicU32 =
 
 /// NeoSymbian (browser GL13): every 2 s while a page ticks, what keeps it animating (each tick may restyle and build a
 /// new scene): its running CSS animations by name and transitions by property, animated images, rAF callbacks.
-fn neo_animating_line(sets: &FxHashMap<AnimationSetKey, ElementAnimationSet>, images: usize) {
+fn neo_animating_line<'a>(sets: impl Iterator<Item = &'a ElementAnimationSet>, images: usize) {
     use std::sync::atomic::Ordering;
     thread_local!(static AT: Cell<Option<std::time::Instant>> = const { Cell::new(None) });
     let now = std::time::Instant::now();
@@ -812,7 +815,7 @@ fn neo_animating_line(sets: &FxHashMap<AnimationSetKey, ElementAnimationSet>, im
     AT.set(Some(now));
     let mut names: Vec<String> = Vec::new();
     let mut running = 0;
-    for set in sets.values() {
+    for set in sets {
         for a in set
             .animations
             .iter()
