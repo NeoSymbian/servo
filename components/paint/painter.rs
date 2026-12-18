@@ -1759,6 +1759,10 @@ mod paint_timing {
         rasterized: u32,
         draw_calls: usize,
         dirty_px: u64,
+        /// NeoSymbian (browser GL7): the render's texture uploads (ms, MB) and its offscreen passes
+        upload_ms: f64,
+        upload_mb: f64,
+        targets: usize,
     }
 
     thread_local!(static ACC: RefCell<Acc> = RefCell::default());
@@ -1778,6 +1782,9 @@ mod paint_timing {
             if let Some(r) = results {
                 a.rasterized += r.did_rasterize_any_tile as u32;
                 a.draw_calls += r.stats.total_draw_calls;
+                a.upload_ms += r.stats.resource_upload_time;
+                a.upload_mb += r.stats.texture_upload_mb;
+                a.targets += r.stats.color_target_count + r.stats.alpha_target_count;
                 a.dirty_px += r
                     .dirty_rects
                     .iter()
@@ -1787,7 +1794,7 @@ mod paint_timing {
             if since.elapsed() >= Duration::from_secs(2) {
                 let n = a.frames.max(1);
                 println!(
-                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame",
+                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame; upload {:.1} ms {:.2} MB, targets {}/frame",
                     a.frames,
                     since.elapsed().as_millis(),
                     a.update.as_millis() / n as u128,
@@ -1796,6 +1803,9 @@ mod paint_timing {
                     a.rasterized,
                     a.draw_calls / n as usize,
                     a.dirty_px / u64::from(n) / 1000,
+                    a.upload_ms / f64::from(n),
+                    a.upload_mb / f64::from(n),
+                    a.targets / n as usize,
                 );
                 *a = Acc::default();
             }
