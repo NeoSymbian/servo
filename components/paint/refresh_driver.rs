@@ -245,8 +245,29 @@ impl TimerRefreshDriver {
 impl RefreshDriver for TimerRefreshDriver {
     fn observe_next_frame(&self, new_start_frame_callback: Box<dyn Fn() + Send + 'static>) {
         const FRAME_DURATION: Duration = Duration::from_millis(1000 / 120);
-        self.queue_timer(FRAME_DURATION, new_start_frame_callback);
+        // NeoSymbian (browser GL10): how late the timer fires (a frame ready waits for it to be painted)
+        let asked = std::time::Instant::now();
+        self.queue_timer(
+            FRAME_DURATION,
+            Box::new(move || {
+                let late = asked.elapsed().saturating_sub(FRAME_DURATION);
+                TIMER_LATE_US.fetch_add(late.as_micros() as u64, Ordering::Relaxed);
+                TIMER_FIRED.fetch_add(1, Ordering::Relaxed);
+                new_start_frame_callback();
+            }),
+        );
     }
+}
+
+/// NeoSymbian (browser GL10): the refresh timer's lateness since the last call (µs summed, firings).
+static TIMER_LATE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TIMER_FIRED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// NeoSymbian (browser GL10): the refresh timer's average lateness (ms) since the last call.
+pub(crate) fn take_timer_late_ms() -> f64 {
+    let us = TIMER_LATE_US.swap(0, Ordering::Relaxed);
+    let n = TIMER_FIRED.swap(0, Ordering::Relaxed);
+    us as f64 / 1000.0 / n.max(1) as f64
 }
 
 impl Drop for TimerRefreshDriver {

@@ -427,6 +427,12 @@ impl Painter {
     pub(crate) fn render(&mut self, time_profiler_channel: &ProfilerChan) {
         let refresh_driver = self.refresh_driver.clone();
         refresh_driver.notify_will_paint(self);
+        // NeoSymbian (browser GL10): the scroll a fling's frame start just queued (and any other pending scroll or
+        // zoom) goes to WebRender now, so its next frame builds while this one renders, not after it
+        self.perform_updates();
+        if servo_config::pref!(paint_timing_log) {
+            paint_timing::painting();
+        }
 
         if let Err(error) = self.rendering_context.make_current() {
             error!("Failed to make the rendering context current: {error:?}");
@@ -635,6 +641,9 @@ impl Painter {
     pub(crate) fn generate_frame(&self, transaction: &mut Transaction, reason: RenderReasons) {
         transaction.generate_frame(0, true /* present */, false /* tracked */, reason);
         self.pending_frames.set(self.pending_frames.get() + 1);
+        if servo_config::pref!(paint_timing_log) {
+            paint_timing::generated(reason);
+        }
     }
 
     pub(crate) fn hit_test_at_point_with_api_and_document(
@@ -1580,6 +1589,9 @@ impl Painter {
     }
 
     pub(crate) fn handle_new_webrender_frame_ready(&self, repaint_needed: bool) {
+        if servo_config::pref!(paint_timing_log) {
+            paint_timing::ready();
+        }
         if repaint_needed {
             self.refresh_cursor()
         }
@@ -1774,6 +1786,51 @@ mod paint_timing {
         scene_ms: f64,
         build_ms: f64,
         built: u32,
+        /// NeoSymbian (browser GL10): frames asked of WebRender (by reason: scene, scroll/zoom, image, other), the
+        /// first one's time until a frame is ready, and from ready until the paint starts
+        asked: [u32; 4],
+        asked_at: Option<Instant>,
+        to_ready: Duration,
+        readies: u32,
+        ready_at: Option<Instant>,
+        to_paint: Duration,
+        paints_after_ready: u32,
+    }
+
+    pub(super) fn generated(reason: webrender_api::RenderReasons) {
+        use webrender_api::RenderReasons as R;
+        ACC.with_borrow_mut(|a| {
+            let i = if reason.contains(R::SCENE) {
+                0
+            } else if reason.contains(R::APZ) {
+                1
+            } else if reason.contains(R::ASYNC_IMAGE) {
+                2
+            } else {
+                3
+            };
+            a.asked[i] += 1;
+            a.asked_at.get_or_insert_with(Instant::now);
+        });
+    }
+
+    pub(super) fn ready() {
+        ACC.with_borrow_mut(|a| {
+            if let Some(t) = a.asked_at.take() {
+                a.to_ready += t.elapsed();
+                a.readies += 1;
+            }
+            a.ready_at.get_or_insert_with(Instant::now);
+        });
+    }
+
+    pub(super) fn painting() {
+        ACC.with_borrow_mut(|a| {
+            if let Some(t) = a.ready_at.take() {
+                a.to_paint += t.elapsed();
+                a.paints_after_ready += 1;
+            }
+        });
     }
 
     thread_local!(static ACC: RefCell<Acc> = RefCell::default());
@@ -1810,7 +1867,7 @@ mod paint_timing {
             if since.elapsed() >= Duration::from_secs(2) {
                 let n = a.frames.max(1);
                 println!(
-                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame; upload {:.1} ms {:.2} MB, targets {}/frame; {} with a new scene, scene {:.1} frame build {:.1} ms avg",
+                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame; upload {:.1} ms {:.2} MB, targets {}/frame; {} with a new scene, scene {:.1} frame build {:.1} ms avg; asked scene {} scroll {} image {} other {}, asked to ready avg {:.1} ms, ready to paint avg {:.1} ms; refresh timer late avg {:.1} ms",
                     a.frames,
                     since.elapsed().as_millis(),
                     a.update.as_millis() / n as u128,
@@ -1825,6 +1882,13 @@ mod paint_timing {
                     a.built,
                     a.scene_ms / f64::from(a.built.max(1)),
                     a.build_ms / f64::from(a.built.max(1)),
+                    a.asked[0],
+                    a.asked[1],
+                    a.asked[2],
+                    a.asked[3],
+                    a.to_ready.as_secs_f64() * 1000.0 / f64::from(a.readies.max(1)),
+                    a.to_paint.as_secs_f64() * 1000.0 / f64::from(a.paints_after_ready.max(1)),
+                    crate::refresh_driver::take_timer_late_ms(),
                 );
                 *a = Acc::default();
             }
