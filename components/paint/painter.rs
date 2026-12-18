@@ -827,6 +827,9 @@ impl Painter {
         }
 
         let mut transaction = Transaction::new();
+        // NeoSymbian (browser GL13): frame operations only, straight to the render backend: through the scene
+        // builder a scroll waited behind each scene being built (12-14 ms each on Wikipedia on the Pixel)
+        transaction.skip_scene_builder();
         if dynamic_properties_updated {
             self.add_dynamic_properties_to_transaction(&mut transaction);
         }
