@@ -95,6 +95,12 @@ pub trait RenderingContext {
     fn needs_full_composite(&self) -> bool {
         false
     }
+    /// NeoSymbian (browser GL5): the default framebuffer's first row in memory is the top of the frame (a buffer the
+    /// display scans out top-down), so WebRender draws it upside down from GL's convention. Asked once, when
+    /// WebRender starts. Default `false`: GL's bottom-up rows.
+    fn surface_origin_is_top_left(&self) -> bool {
+        false
+    }
 }
 
 /// A rendering context that uses the Surfman library to create and manage

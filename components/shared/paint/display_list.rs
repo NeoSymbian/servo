@@ -218,6 +218,9 @@ pub struct ReferenceFrameNodeInfo {
     pub transform_style: TransformStyle,
     pub transform: FastLayoutTransform,
     pub kind: ReferenceFrameKind,
+    /// NeoSymbian (browser GL5): a CSS-animated transform: the display list binds it to this WebRender property key
+    /// (its value goes in [`PaintDisplayListInfo::neo_animated_transforms`])
+    pub neo_binding: Option<u64>,
 }
 
 /// Data stored for nodes in the [ScrollTree] that actually scroll,
@@ -1061,6 +1064,14 @@ pub struct PaintDisplayListInfo {
     /// If this display list contains a blinking caret, this value will be filled with its animation
     /// key and original color value so that the painter can animate the caret.
     pub caret_property_binding: Option<(PropertyBindingKey<ColorF>, ColorF)>,
+
+    /// NeoSymbian (browser GL5): the values of the display list's CSS-animated properties. The display list binds them
+    /// with placeholder values (identity, 1.0), so a display list that changed only in them has the same bytes as the
+    /// last one: `Paint` then sends these as WebRender dynamic properties and skips the scene build.
+    #[ignore_malloc_size_of = "plain numbers"]
+    pub neo_animated_transforms: Vec<(u64, [f32; 16])>,
+    #[ignore_malloc_size_of = "plain numbers"]
+    pub neo_animated_floats: Vec<(u64, f32)>,
 }
 
 impl PaintDisplayListInfo {
@@ -1083,6 +1094,7 @@ impl PaintDisplayListInfo {
                 transform_style: TransformStyle::Flat,
                 transform: FastLayoutTransform::identity(),
                 kind: ReferenceFrameKind::default(),
+                neo_binding: None,
             }),
         );
         let root_scroll_node_id = scroll_tree.add_scroll_tree_node(
@@ -1115,6 +1127,8 @@ impl PaintDisplayListInfo {
             paint_timing_report: PaintTimingReport::default(),
             paint_timing_info: PaintTimingInfo::now(),
             caret_property_binding: Default::default(),
+            neo_animated_transforms: Vec::new(),
+            neo_animated_floats: Vec::new(),
         }
     }
 

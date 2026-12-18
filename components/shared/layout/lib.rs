@@ -876,6 +876,12 @@ pub struct ImageAnimationState {
     /// [`RasterImage`], then the animation has ended. If it is `None`, then the image
     /// will loop infinitely.
     pub completed_loops: Option<u32>,
+
+    /// NeoSymbian (browser GL5): where layout last painted the image, `[x0, y0, x1, y1]` in its root scroll frame's
+    /// content coordinates; `None` when it wasn't painted there (inside another scroller, a fixed box, a background):
+    /// then it always animates. Script animates only images near the viewport.
+    #[ignore_malloc_size_of = "plain numbers"]
+    pub painted_rect: Option<[f32; 4]>,
 }
 
 impl ImageAnimationState {
@@ -891,6 +897,7 @@ impl ImageAnimationState {
             active_frame: 0,
             frame_start_time: last_update_time,
             completed_loops: completd_loops,
+            painted_rect: None,
         }
     }
 

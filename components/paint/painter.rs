@@ -45,7 +45,8 @@ use webrender::{
     ShaderPrecacheFlags, Transaction, UploadMethod,
 };
 use webrender_api::units::{
-    DevicePixel, DevicePoint, LayoutPoint, LayoutRect, LayoutSize, LayoutVector2D, WorldPoint,
+    DevicePixel, DevicePoint, LayoutPoint, LayoutRect, LayoutSize, LayoutTransform, LayoutVector2D,
+    WorldPoint,
 };
 use webrender_api::{
     self, BuiltDisplayList, BuiltDisplayListDescriptor, ColorF, DirtyRect, DisplayListPayload,
@@ -275,6 +276,8 @@ impl Painter {
                 scene_builder_hooks: Some(Box::new(BoostWebRenderThread)),
                 shared_font_namespace: Some(painter_id.into()),
                 compositor_config: compositor_config.unwrap_or_default(),
+                // NeoSymbian (browser GL5): the GLES engine draws straight into the display's buffers, rows top-down
+                surface_origin_is_top_left: rendering_context.surface_origin_is_top_left(),
                 ..Default::default()
             },
             None,
@@ -695,9 +698,23 @@ impl Painter {
                 })
             })
             .collect();
+        // NeoSymbian (browser GL5): the pages' CSS-animated transforms and opacities (display-list bindings)
+        let (mut transforms, mut floats) = (transforms, Vec::new());
+        for webview_renderer in self.webview_renderers.values() {
+            webview_renderer.for_each_connected_pipeline(&mut |details| {
+                transforms.extend(details.neo_transforms.iter().map(|(key, m)| PropertyValue {
+                    key: PropertyBindingKey::new(*key),
+                    value: LayoutTransform::from_array(*m),
+                }));
+                floats.extend(details.neo_floats.iter().map(|(key, v)| PropertyValue {
+                    key: PropertyBindingKey::new(*key),
+                    value: *v,
+                }));
+            });
+        }
         transaction.append_dynamic_properties(DynamicProperties {
             transforms,
-            floats: Vec::new(),
+            floats,
             colors,
         });
     }
@@ -1078,6 +1095,10 @@ impl Painter {
 
         let items_data = display_list_data.items_data;
         let spatial_tree = display_list_data.spatial_tree;
+        // NeoSymbian (browser GL5): only display lists with animated bindings are compared
+        let animated = !display_list_info.neo_animated_transforms.is_empty() ||
+            !display_list_info.neo_animated_floats.is_empty();
+        let payload = animated.then(|| neo_payload_hash(&items_data, &spatial_tree));
 
         let built_display_list = BuiltDisplayList::from_data(
             DisplayListPayload {
@@ -1138,13 +1159,31 @@ impl Painter {
             &self.web_content_animator,
         );
 
+        // NeoSymbian (browser GL5): a display list whose CSS-animated values are bindings (with placeholders) and
+        // whose bytes equal the last one's changed only in those values: they go as dynamic properties, and
+        // WebRender keeps its scene (Wikipedia's pulsating dot built one ~17 ms a tick on the Pixel)
+        let same = payload.is_some() && payload == details.neo_display_list;
+        details.neo_display_list = payload;
+        details.neo_transforms = display_list_info.neo_animated_transforms;
+        details.neo_floats = display_list_info.neo_animated_floats;
+        if servo_config::pref!(paint_timing_log) {
+            paint_timing::display_list(same, animated);
+        }
+
         let mut transaction = Transaction::new();
         let is_root_pipeline = Some(pipeline_id.into()) == webview_renderer.root_pipeline_id;
         if is_root_pipeline && old_scale != webview_renderer.device_pixels_per_page_pixel() {
             self.send_root_pipeline_display_list_in_transaction(&mut transaction);
         }
 
-        transaction.set_display_list(epoch, (pipeline_id, built_display_list));
+        if same {
+            transaction.update_epoch(pipeline_id.into(), epoch);
+        } else {
+            transaction.set_display_list(epoch, (pipeline_id, built_display_list));
+        }
+        if animated || same {
+            self.add_dynamic_properties_to_transaction(&mut transaction);
+        }
 
         self.update_transaction_with_all_scroll_offsets(&mut transaction);
         self.send_transaction(transaction);
@@ -1763,6 +1802,19 @@ impl SceneBuilderHooks for BoostWebRenderThread {
     fn deregister(&self) {}
 }
 
+/// NeoSymbian (browser GL5): a display list's payload (items, spatial tree, cache data) as a hash and its length.
+fn neo_payload_hash(items_data: &[u8], spatial_tree: &[u8]) -> (u64, usize) {
+    use std::hash::Hasher;
+    let mut h = rustc_hash::FxHasher::default();
+    let mut len = 0;
+    for part in [items_data, spatial_tree] {
+        h.write(part);
+        h.write_usize(part.len());
+        len += part.len();
+    }
+    (h.finish(), len)
+}
+
 /// NeoSymbian (browser WB5b): paint timing on the debug log every 2 s while frames are painted (pref
 /// `paint_timing_log`): WebRender's update, the clear, the render, how many frames rasterized a tile, draw calls
 /// and the dirty area.
@@ -1805,6 +1857,19 @@ pub(crate) mod paint_timing {
         /// kept across lines: a page at its end scrolls nothing more that way)
         no_hit: u32,
         scroll_y: f32,
+        /// NeoSymbian (browser GL5): display lists received: in all, with animated bindings, kept (no scene build)
+        lists: u32,
+        animated: u32,
+        kept: u32,
+    }
+
+    /// A display list received: whether it had animated bindings and whether only their values changed.
+    pub(crate) fn display_list(kept: bool, animated: bool) {
+        ACC.with_borrow_mut(|a| {
+            a.lists += 1;
+            a.animated += u32::from(animated);
+            a.kept += u32::from(kept);
+        });
     }
 
     /// A batch of pending scrolls processed: the offset of the node it scrolled, if any.
@@ -1922,6 +1987,13 @@ pub(crate) mod paint_timing {
                     a.scrolled,
                     a.no_hit,
                     a.scroll_y,
+                );
+                println!(
+                    "paint: display lists {}: {} scene builds, {} kept (only animated values changed), {} with animated bindings",
+                    a.lists,
+                    a.lists - a.kept,
+                    a.kept,
+                    a.animated,
                 );
                 *a = Acc {
                     scroll_y: a.scroll_y,

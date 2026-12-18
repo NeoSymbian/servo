@@ -325,6 +325,7 @@ impl StackingContextTree {
                 transform_style,
                 transform: transform.into(),
                 kind,
+                neo_binding: None,
             }),
         )
     }
@@ -744,6 +745,19 @@ impl BoxFragment {
             reference_frame_data.transform,
             reference_frame_data.kind,
         );
+        // NeoSymbian (browser GL5): a box with CSS animations gets its transform as a WebRender property binding, so a
+        // tick that only moves it rebuilds no scene
+        if style.get_ui().specifies_animations() &&
+            let Some(tag) = self.base.tag &&
+            let Some(SpatialTreeNodeInfo::ReferenceFrame(info)) = stacking_context_tree
+                .paint_info
+                .scroll_tree
+                .nodes
+                .get_mut(new_spatial_id.index)
+                .map(|node| &mut node.info)
+        {
+            info.neo_binding = Some(neo_property_key(&tag, 0));
+        }
 
         // WebRender reference frames establish a new coordinate system at their
         // origin (the border box of the fragment). We need to ensure that any
@@ -1533,4 +1547,14 @@ pub(crate) fn au_rect_to_length_rect(rect: &Rect<Au, CSSPixel>) -> Rect<Length, 
         Point2D::new(rect.origin.x.into(), rect.origin.y.into()),
         Size2D::new(rect.size.width.into(), rect.size.height.into()),
     )
+}
+
+/// NeoSymbian (browser GL5): the WebRender property key of a box's animated property (`kind` 0: transform, 1:
+/// opacity): namespace 0xE005_0000 | kind (no painter or pipeline uses it), the box's tag hashed into the id.
+pub(crate) fn neo_property_key(tag: &crate::fragment_tree::Tag, kind: u32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    // Tag has no Hash: its Debug text names the node and the pseudo-element (only animated boxes come here)
+    format!("{tag:?}").hash(&mut h);
+    (u64::from(0xE005_0000u32 | kind) << 32) | (h.finish() as u32 as u64)
 }

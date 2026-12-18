@@ -313,6 +313,9 @@ impl DisplayListBuilder<'_> {
     }
 
     pub(crate) fn add_all_spatial_nodes(&mut self) {
+        // NeoSymbian (browser GL5): this display list's animated values, gathered afresh
+        self.paint_info.neo_animated_transforms.clear();
+        self.paint_info.neo_animated_floats.clear();
         // A count of the number of SpatialTree nodes pushed to the WebRender display
         // list. This is merely to ensure that the currently-unused SpatialTreeItemKey
         // produced for every SpatialTree node is unique.
@@ -332,11 +335,26 @@ impl DisplayListBuilder<'_> {
 
             mapping.push(match &node.info {
                 SpatialTreeNodeInfo::ReferenceFrame(info) => {
+                    let transform = *info.transform.to_transform();
+                    // NeoSymbian (browser GL5): an animated transform as a binding with a placeholder; its value goes
+                    // to Paint beside the display list (`neo_animated_transforms`)
+                    let binding = match info.neo_binding {
+                        Some(key) => {
+                            self.paint_info
+                                .neo_animated_transforms
+                                .push((key, transform.to_array()));
+                            PropertyBinding::Binding(
+                                PropertyBindingKey::new(key),
+                                units::LayoutTransform::identity(),
+                            )
+                        },
+                        None => PropertyBinding::Value(transform),
+                    };
                     let spatial_id = self.wr().push_reference_frame(
                         info.origin,
                         *parent_spatial_node_id,
                         info.transform_style,
-                        PropertyBinding::Value(*info.transform.to_transform()),
+                        binding,
                         info.kind,
                     );
                     self.wr().pop_reference_frame();
@@ -514,12 +532,21 @@ impl DisplayListBuilder<'_> {
                 // instead of the root stacking context?
                 is_blend_container &= !fragment.base.flags.contains(FragmentFlags::IS_ROOT_ELEMENT);
 
+                // NeoSymbian (browser GL5): an animated box's opacity is a binding, even while it is 1
+                let neo_opacity_key = style
+                    .get_ui()
+                    .specifies_animations()
+                    .then_some(fragment.base.tag)
+                    .flatten()
+                    .map(|tag| stacking_context::neo_property_key(&tag, 1));
+
                 // WebRender only uses the stacking context to apply certain effects. If we don't
                 // actually need to create a stacking context, just avoid creating one.
                 if !is_blend_container &&
                     effects.filter.0.is_empty() &&
                     effects.backdrop_filter.0.is_empty() &&
                     effects.opacity == 1.0 &&
+                    neo_opacity_key.is_none() &&
                     effects.mix_blend_mode == ComputedMixBlendMode::Normal &&
                     style.get_svg().clip_path == ComputedClipPath::None &&
                     !has_mask_image(&style)
@@ -535,7 +562,17 @@ impl DisplayListBuilder<'_> {
                     .iter()
                     .map(|filter| FilterToWebRender::to_webrender(filter, current_color))
                     .collect();
-                if effects.opacity != 1.0 {
+                // NeoSymbian (browser GL5): a box with CSS animations gets its opacity as a binding (placeholder 1.0,
+                // the value beside the display list), so a tick that only fades it rebuilds no scene
+                if let Some(key) = neo_opacity_key {
+                    self.paint_info
+                        .neo_animated_floats
+                        .push((key, effects.opacity));
+                    filters.push(wr::FilterOp::Opacity(
+                        PropertyBinding::Binding(PropertyBindingKey::new(key), 1.0),
+                        1.0,
+                    ));
+                } else if effects.opacity != 1.0 {
                     filters.push(wr::FilterOp::Opacity(
                         effects.opacity.into(),
                         effects.opacity,
@@ -980,6 +1017,19 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             .clip
             .translate(containing_block.origin.to_vector())
             .to_webrender();
+        // NeoSymbian (browser GL5): where an animated image is, for script to animate only those near the viewport
+        if let Some(tag) = fragment.base.tag &&
+            !self.image_resolver.animating_images.read().is_empty() &&
+            let Some(image) = self
+                .image_resolver
+                .animating_images
+                .write()
+                .node_to_state_map
+                .get_mut(&tag.node)
+        {
+            image.painted_rect = (state.spatial_id == self.paint_info.root_scroll_node_id)
+                .then(|| [rect.min.x, rect.min.y, rect.max.x, rect.max.y]);
+        }
         let mut common = self.common_properties(state, clip, &style);
         // NeoSymbian (browser GL11): a video as its own compositor surface: a new picture is composited over the
         // page's cached tiles instead of invalidating (and re-rasterizing) the tiles under it

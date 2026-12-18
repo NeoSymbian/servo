@@ -3211,6 +3211,11 @@ impl Window {
         self.scroll_offset_query_with_external_scroll_id_no_reflow(external_scroll_id)
     }
 
+    /// NeoSymbian (browser GL5): the root scroll frame's offset as layout last knew it, with no reflow.
+    pub(crate) fn neo_root_scroll_offset(&self) -> Vector2D<f32, LayoutPixel> {
+        self.scroll_offset_query_with_external_scroll_id_no_reflow(self.pipeline_id().root_scroll_id())
+    }
+
     fn scroll_offset_query_with_external_scroll_id_no_reflow(
         &self,
         external_scroll_id: ExternalScrollId,
