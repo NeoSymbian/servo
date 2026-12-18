@@ -2873,14 +2873,20 @@ impl HTMLMediaElement {
             return;
         }
 
-        if let Some(frame) = self.video_renderer.lock().unwrap().current_frame() {
+        let (frame, in_place) = {
+            let renderer = self.video_renderer.lock().unwrap();
+            (renderer.current_frame(), renderer.updated_in_place())
+        };
+        if let Some(frame) = frame {
             if video_element.set_natural_dimensions(
                 no_gc,
                 Some(frame.width as u32),
                 Some(frame.height as u32),
             ) {
                 self.queue_media_element_task_to_fire_event(atom!("resize"));
-            } else {
+            } else if !in_place {
+                // NeoSymbian (browser GL10): not for a picture behind the same external image: the painter
+                // makes WebRender's frame for it, with no reflow, display list or scene build per video frame
                 // If the natural dimensions have not been changed, the node should be marked as
                 // damaged to force a repaint with the new frame contents.
                 self.upcast::<Node>().dirty(no_gc, NodeDamage::Other);

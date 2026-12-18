@@ -82,6 +82,9 @@ pub(crate) struct MediaFrameRenderer {
     current_frame_holder: Option<FrameHolder>,
     /// <https://html.spec.whatwg.org/multipage/#poster-frame>
     poster_frame: Option<MediaFrame>,
+    /// NeoSymbian (browser GL10): the last frame changed only the pixels behind the same external image, which
+    /// WebRender redraws without a new display list
+    in_place: bool,
 }
 
 impl MediaFrameRenderer {
@@ -101,11 +104,17 @@ impl MediaFrameRenderer {
             very_old_frame: None,
             current_frame_holder: None,
             poster_frame: None,
+            in_place: false,
         }
     }
 
     pub(crate) fn current_frame(&self) -> Option<MediaFrame> {
         self.current_frame
+    }
+
+    /// NeoSymbian (browser GL10): see `in_place`.
+    pub(crate) fn updated_in_place(&self) -> bool {
+        self.in_place
     }
 
     pub(crate) fn poster_frame(&self) -> Option<MediaFrame> {
@@ -264,6 +273,7 @@ impl VideoFrameRenderer for MediaFrameRenderer {
         }
 
         let mut updates = smallvec::smallvec![];
+        self.in_place = false;
 
         if let Some(old_image_key) =
             std::mem::replace(&mut self.very_old_frame, self.old_frame.take())
@@ -301,6 +311,7 @@ impl VideoFrameRenderer for MediaFrameRenderer {
                         self.external_data(&frame),
                         None,
                     ));
+                    self.in_place = true;
                 }
 
                 self.current_frame_holder

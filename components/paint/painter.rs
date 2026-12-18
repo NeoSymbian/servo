@@ -1182,6 +1182,9 @@ impl Painter {
 
     pub(crate) fn update_images(&mut self, updates: SmallVec<[ImageUpdate; 1]>) {
         let mut txn = Transaction::new();
+        // NeoSymbian (browser GL10): a new picture behind an external image (an embedder's video frame) shows with a
+        // new frame alone: script doesn't rebuild the display list for it
+        let mut external = false;
         for update in updates {
             match update {
                 ImageUpdate::AddImage(key, description, data, is_animated_image) => {
@@ -1202,6 +1205,7 @@ impl Painter {
                     self.animation_image_cache.remove(&key);
                 },
                 ImageUpdate::UpdateImage(key, desc, data, epoch) => {
+                    external |= matches!(data, SerializableImageData::External(_));
                     if let Some(epoch) = epoch {
                         self.frame_delayer.update_image(key, epoch);
                     }
@@ -1235,6 +1239,8 @@ impl Painter {
 
             self.screenshot_taker
                 .prepare_screenshot_requests_for_render(&*self);
+        } else if external {
+            self.generate_frame(&mut txn, RenderReasons::ASYNC_IMAGE);
         }
 
         self.send_transaction(txn);
@@ -1763,6 +1769,11 @@ mod paint_timing {
         upload_ms: f64,
         upload_mb: f64,
         targets: usize,
+        /// NeoSymbian (browser GL10): the frames that came with a new scene (a display list built into one on
+        /// WebRender's threads), and their scene and frame building (ms)
+        scene_ms: f64,
+        build_ms: f64,
+        built: u32,
     }
 
     thread_local!(static ACC: RefCell<Acc> = RefCell::default());
@@ -1785,6 +1796,11 @@ mod paint_timing {
                 a.upload_ms += r.stats.resource_upload_time;
                 a.upload_mb += r.stats.texture_upload_mb;
                 a.targets += r.stats.color_target_count + r.stats.alpha_target_count;
+                if r.stats.full_paint {
+                    a.scene_ms += r.stats.scene_build_time;
+                    a.build_ms += r.stats.frame_build_time;
+                    a.built += 1;
+                }
                 a.dirty_px += r
                     .dirty_rects
                     .iter()
@@ -1794,7 +1810,7 @@ mod paint_timing {
             if since.elapsed() >= Duration::from_secs(2) {
                 let n = a.frames.max(1);
                 println!(
-                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame; upload {:.1} ms {:.2} MB, targets {}/frame",
+                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame; upload {:.1} ms {:.2} MB, targets {}/frame; {} with a new scene, scene {:.1} frame build {:.1} ms avg",
                     a.frames,
                     since.elapsed().as_millis(),
                     a.update.as_millis() / n as u128,
@@ -1806,6 +1822,9 @@ mod paint_timing {
                     a.upload_ms / f64::from(n),
                     a.upload_mb / f64::from(n),
                     a.targets / n as usize,
+                    a.built,
+                    a.scene_ms / f64::from(a.built.max(1)),
+                    a.build_ms / f64::from(a.built.max(1)),
                 );
                 *a = Acc::default();
             }
