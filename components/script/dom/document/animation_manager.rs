@@ -262,7 +262,7 @@ impl AnimationManager {
         // others keep their frame (and catch up with the timeline once they come near)
         let view = neo_view(window);
         let mut off_screen = 0;
-        let updates: Vec<_> = self
+        let updates: smallvec::SmallVec<[_; 1]> = self
             .animating_images
             .write()
             .node_to_state_map
