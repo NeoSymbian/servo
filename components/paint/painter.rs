@@ -1798,13 +1798,25 @@ pub(crate) mod paint_timing {
         /// NeoSymbian (browser GL11): batches of pending scroll events processed, and those that scrolled a node
         scrolls: u32,
         scrolled: u32,
+        /// NeoSymbian (browser GL12): batches whose point hit no node, and the last scrolled node's offset (page px,
+        /// kept across lines: a page at its end scrolls nothing more that way)
+        no_hit: u32,
+        scroll_y: f32,
     }
 
-    pub(crate) fn scroll(applied: bool) {
+    /// A batch of pending scrolls processed: the offset of the node it scrolled, if any.
+    pub(crate) fn scroll(offset_y: Option<f32>) {
         ACC.with_borrow_mut(|a| {
             a.scrolls += 1;
-            a.scrolled += u32::from(applied);
+            if let Some(y) = offset_y {
+                a.scrolled += 1;
+                a.scroll_y = y;
+            }
         });
+    }
+
+    pub(crate) fn scroll_hit_nothing() {
+        ACC.with_borrow_mut(|a| a.no_hit += 1);
     }
 
     pub(super) fn generated(reason: webrender_api::RenderReasons) {
@@ -1892,7 +1904,7 @@ pub(crate) mod paint_timing {
                 );
                 // NeoSymbian (browser GL11): a second line: the debug output cuts a line at 256 bytes
                 println!(
-                    "paint: scene {:.1} frame build {:.1} ms avg ({}); asked scene {} scroll {} image {} other {}; ask to ready {:.1} ms, ready to paint {:.1} ms; timer late {:.1} ms; scrolls {} applied {}",
+                    "paint: scene {:.1} frame build {:.1} ms avg ({}); asked scene {} scroll {} image {} other {}; ask to ready {:.1} ms, ready to paint {:.1} ms; timer late {:.1} ms; scrolls {} applied {} ({} no hit, at y {:.0})",
                     a.scene_ms / f64::from(a.built.max(1)),
                     a.build_ms / f64::from(a.built.max(1)),
                     a.built,
@@ -1905,8 +1917,13 @@ pub(crate) mod paint_timing {
                     crate::refresh_driver::take_timer_late_ms(),
                     a.scrolls,
                     a.scrolled,
+                    a.no_hit,
+                    a.scroll_y,
                 );
-                *a = Acc::default();
+                *a = Acc {
+                    scroll_y: a.scroll_y,
+                    ..Acc::default()
+                };
             }
         });
     }

@@ -204,6 +204,11 @@ impl Default for TimerRefreshDriver {
         let join_handle = thread::Builder::new()
             .name(String::from("PaintTimerThread"))
             .spawn(move || {
+                // NeoSymbian (browser GL12): a frame's timer is latency-critical, like WebRender's threads
+                servo_base::threadboost::boost_thread(
+                    servo_base::threadboost::ThreadPriority::Elevated,
+                    servo_base::threadboost::BoostAffinity::No,
+                );
                 let mut scheduler = TimerScheduler::default();
 
                 loop {

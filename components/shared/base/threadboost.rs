@@ -203,7 +203,50 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_env = "ohos")))]
+/// NeoSymbian (browser GL12): EKA2 runs threads of one priority round-robin in 20 ms timeslices, so a thread woken
+/// while Servo's busy threads run (the paint timer, WebRender's frame builder) waits for a timeslice to end: the paint
+/// timer fired 17 ms late on the Pixel. Elevated threads go one priority up, to EPriorityMore (P.I.P.S. maps POSIX
+/// 150-199 to it), the painter's own; Critical (script) stays, as above the painter it would hold the painter back.
+#[cfg(target_os = "symbian")]
+mod platform {
+    #[repr(C)]
+    struct SchedParam {
+        sched_priority: libc::c_int,
+    }
+
+    /// P.I.P.S. `<sched.h>`: its only policy
+    const SCHED_RR: libc::c_int = 3;
+    const EPRIORITY_MORE: libc::c_int = 150;
+
+    #[expect(unsafe_code)]
+    unsafe extern "C" {
+        fn pthread_setschedparam(
+            thread: libc::pthread_t,
+            policy: libc::c_int,
+            param: *const SchedParam,
+        ) -> libc::c_int;
+    }
+
+    #[expect(unsafe_code)]
+    pub fn boost_thread(priority: super::ThreadPriority, _: super::BoostAffinity) {
+        if !matches!(priority, super::ThreadPriority::Elevated) {
+            return;
+        }
+        let param = SchedParam {
+            sched_priority: EPRIORITY_MORE,
+        };
+        // SAFETY: P.I.P.S. looks the calling thread up in its own table and sets its RThread priority
+        let r = unsafe { pthread_setschedparam(libc::pthread_self(), SCHED_RR, &param) };
+        if r != 0 {
+            log::warn!(
+                "Failed to raise {}'s priority: {r}",
+                std::thread::current().name().unwrap_or("<unnamed>"),
+            );
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_env = "ohos", target_os = "symbian")))]
 mod platform {
     pub fn boost_thread(_: super::ThreadPriority, _: super::BoostAffinity) {}
 }

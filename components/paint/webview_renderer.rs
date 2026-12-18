@@ -880,7 +880,7 @@ impl WebViewRenderer {
         });
         // NeoSymbian (browser GL11): whether pending scrolls (touch, fling, wheel) scroll something
         if servo_config::pref!(paint_timing_log) {
-            crate::painter::paint_timing::scroll(scroll_result.is_some());
+            crate::painter::paint_timing::scroll(scroll_result.as_ref().map(|r| r.offset.y));
         }
         if let Some(ref scroll_result) = scroll_result {
             self.send_scroll_positions_to_layout_for_pipeline(
@@ -931,6 +931,10 @@ impl WebViewRenderer {
             .get_hit_test_result_cache_value()
             .map(|result| vec![result])
             .unwrap_or_else(|| self.hit_test(render_api, cursor));
+        // NeoSymbian (browser GL12): a scroll that applies nowhere: no node under the point, or (below) none can move
+        if hit_test_results.is_empty() && servo_config::pref!(paint_timing_log) {
+            crate::painter::paint_timing::scroll_hit_nothing();
+        }
 
         // Iterate through all hit test results, processing only the first node of each pipeline.
         // This is needed to propagate the scroll events from a pipeline representing an iframe to
