@@ -878,6 +878,10 @@ impl WebViewRenderer {
                 combined_event.scroll_type,
             )
         });
+        // NeoSymbian (browser GL11): whether pending scrolls (touch, fling, wheel) scroll something
+        if servo_config::pref!(paint_timing_log) {
+            crate::painter::paint_timing::scroll(scroll_result.is_some());
+        }
         if let Some(ref scroll_result) = scroll_result {
             self.send_scroll_positions_to_layout_for_pipeline(
                 scroll_result.hit_test_result.pipeline_id,

@@ -1763,7 +1763,7 @@ impl SceneBuilderHooks for BoostWebRenderThread {
 /// NeoSymbian (browser WB5b): paint timing on the debug log every 2 s while frames are painted (pref
 /// `paint_timing_log`): WebRender's update, the clear, the render, how many frames rasterized a tile, draw calls
 /// and the dirty area.
-mod paint_timing {
+pub(crate) mod paint_timing {
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
 
@@ -1781,8 +1781,8 @@ mod paint_timing {
         upload_ms: f64,
         upload_mb: f64,
         targets: usize,
-        /// NeoSymbian (browser GL10): the frames that came with a new scene (a display list built into one on
-        /// WebRender's threads), and their scene and frame building (ms)
+        /// NeoSymbian (browser GL10): the frames that came with WebRender's frame stats, and their scene and frame
+        /// building (ms)
         scene_ms: f64,
         build_ms: f64,
         built: u32,
@@ -1795,6 +1795,16 @@ mod paint_timing {
         ready_at: Option<Instant>,
         to_paint: Duration,
         paints_after_ready: u32,
+        /// NeoSymbian (browser GL11): batches of pending scroll events processed, and those that scrolled a node
+        scrolls: u32,
+        scrolled: u32,
+    }
+
+    pub(crate) fn scroll(applied: bool) {
+        ACC.with_borrow_mut(|a| {
+            a.scrolls += 1;
+            a.scrolled += u32::from(applied);
+        });
     }
 
     pub(super) fn generated(reason: webrender_api::RenderReasons) {
@@ -1867,7 +1877,7 @@ mod paint_timing {
             if since.elapsed() >= Duration::from_secs(2) {
                 let n = a.frames.max(1);
                 println!(
-                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame; upload {:.1} ms {:.2} MB, targets {}/frame; {} with a new scene, scene {:.1} frame build {:.1} ms avg; asked scene {} scroll {} image {} other {}, asked to ready avg {:.1} ms, ready to paint avg {:.1} ms; refresh timer late avg {:.1} ms",
+                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame; upload {:.1} ms {:.2} MB, targets {}/frame",
                     a.frames,
                     since.elapsed().as_millis(),
                     a.update.as_millis() / n as u128,
@@ -1879,9 +1889,13 @@ mod paint_timing {
                     a.upload_ms / f64::from(n),
                     a.upload_mb / f64::from(n),
                     a.targets / n as usize,
-                    a.built,
+                );
+                // NeoSymbian (browser GL11): a second line: the debug output cuts a line at 256 bytes
+                println!(
+                    "paint: scene {:.1} frame build {:.1} ms avg ({}); asked scene {} scroll {} image {} other {}; ask to ready {:.1} ms, ready to paint {:.1} ms; timer late {:.1} ms; scrolls {} applied {}",
                     a.scene_ms / f64::from(a.built.max(1)),
                     a.build_ms / f64::from(a.built.max(1)),
+                    a.built,
                     a.asked[0],
                     a.asked[1],
                     a.asked[2],
@@ -1889,6 +1903,8 @@ mod paint_timing {
                     a.to_ready.as_secs_f64() * 1000.0 / f64::from(a.readies.max(1)),
                     a.to_paint.as_secs_f64() * 1000.0 / f64::from(a.paints_after_ready.max(1)),
                     crate::refresh_driver::take_timer_late_ms(),
+                    a.scrolls,
+                    a.scrolled,
                 );
                 *a = Acc::default();
             }

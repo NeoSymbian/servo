@@ -119,6 +119,8 @@ pub(crate) struct ImageFragment {
     pub clip: PhysicalRect<Au>,
     pub image_key: Option<ImageKey>,
     pub showing_broken_image_icon: bool,
+    /// NeoSymbian (browser GL11): a video's picture, which WebRender may give its own compositor surface
+    pub video: bool,
     pub url: Option<ServoUrl>,
     pub load_time: Option<CrossProcessInstant>,
     /// The intrinsic (natural) width of the image, if known.
