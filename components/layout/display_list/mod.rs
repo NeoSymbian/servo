@@ -980,7 +980,12 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             .clip
             .translate(containing_block.origin.to_vector())
             .to_webrender();
-        let common = self.common_properties(state, clip, &style);
+        let mut common = self.common_properties(state, clip, &style);
+        // NeoSymbian (browser GL11): a video as its own compositor surface: a new picture is composited over the
+        // page's cached tiles instead of invalidating (and re-rasterizing) the tiles under it
+        if fragment.video {
+            common.flags |= wr::PrimitiveFlags::PREFER_COMPOSITOR_SURFACE;
+        }
 
         if let Some(image_key) = fragment.image_key {
             self.wr().push_image(

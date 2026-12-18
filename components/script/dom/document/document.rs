@@ -2069,6 +2069,9 @@ impl Document {
         let timing = self.global().performance(cx).Now();
 
         let num_callbacks = self.animation_frame_list.borrow().len();
+        // NeoSymbian (browser GL13): counted for the animating line
+        crate::dom::document::animation_manager::NEO_RAF_CALLBACKS
+            .fetch_add(num_callbacks as u32, std::sync::atomic::Ordering::Relaxed);
         for _ in 0..num_callbacks {
             rooted!(&in(cx) let maybe_callback = self
                 .animation_frame_list

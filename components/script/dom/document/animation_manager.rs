@@ -166,6 +166,12 @@ impl AnimationManager {
             self.finish_running_animations(key, set, now, pipeline_id);
         }
 
+        if servo_config::pref!(paint_timing_log) {
+            neo_animating_line(
+                sets.values(),
+                self.animating_images.read().node_to_state_map.len(),
+            );
+        }
         self.unroot_unused_nodes(&sets);
     }
 
@@ -787,4 +793,55 @@ fn root_node_and_mark_as_having_animated(
         node.set_flag(NodeFlags::HAS_EVER_ANIMATED, true);
         node.as_traced()
     });
+}
+
+/// NeoSymbian (browser GL13): requestAnimationFrame callbacks run since the last animating line.
+pub(crate) static NEO_RAF_CALLBACKS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+/// NeoSymbian (browser GL13): every 2 s while a page ticks, what keeps it animating (each tick may restyle and build a
+/// new scene): its running CSS animations by name and transitions by property, animated images, rAF callbacks.
+fn neo_animating_line<'a>(sets: impl Iterator<Item = &'a ElementAnimationSet>, images: usize) {
+    use std::sync::atomic::Ordering;
+    thread_local!(static AT: Cell<Option<std::time::Instant>> = const { Cell::new(None) });
+    let now = std::time::Instant::now();
+    let Some(since) = AT.get().map(|at| now - at) else {
+        AT.set(Some(now));
+        return;
+    };
+    if since < Duration::from_secs(2) {
+        return;
+    }
+    AT.set(Some(now));
+    let mut names: Vec<String> = Vec::new();
+    let mut running = 0;
+    for set in sets {
+        for a in set
+            .animations
+            .iter()
+            .filter(|a| a.state == AnimationState::Running)
+        {
+            running += 1;
+            names.push(format!("@{}", a.name));
+        }
+        for t in set
+            .transitions
+            .iter()
+            .filter(|t| t.state == AnimationState::Running)
+        {
+            running += 1;
+            names.push(t.property_animation.property_id().name().into_owned());
+        }
+    }
+    names.sort();
+    names.dedup();
+    names.truncate(6);
+    println!(
+        "script: animating {} ({}), {} animated images, {} rAF callbacks in {} ms",
+        running,
+        names.join(" "),
+        images,
+        NEO_RAF_CALLBACKS.swap(0, Ordering::Relaxed),
+        since.as_millis()
+    );
 }

@@ -427,6 +427,12 @@ impl Painter {
     pub(crate) fn render(&mut self, time_profiler_channel: &ProfilerChan) {
         let refresh_driver = self.refresh_driver.clone();
         refresh_driver.notify_will_paint(self);
+        // NeoSymbian (browser GL10): the scroll a fling's frame start just queued (and any other pending scroll or
+        // zoom) goes to WebRender now, so its next frame builds while this one renders, not after it
+        self.perform_updates();
+        if servo_config::pref!(paint_timing_log) {
+            paint_timing::painting();
+        }
 
         if let Err(error) = self.rendering_context.make_current() {
             error!("Failed to make the rendering context current: {error:?}");
@@ -635,6 +641,9 @@ impl Painter {
     pub(crate) fn generate_frame(&self, transaction: &mut Transaction, reason: RenderReasons) {
         transaction.generate_frame(0, true /* present */, false /* tracked */, reason);
         self.pending_frames.set(self.pending_frames.get() + 1);
+        if servo_config::pref!(paint_timing_log) {
+            paint_timing::generated(reason);
+        }
     }
 
     pub(crate) fn hit_test_at_point_with_api_and_document(
@@ -818,6 +827,9 @@ impl Painter {
         }
 
         let mut transaction = Transaction::new();
+        // NeoSymbian (browser GL13): frame operations only, straight to the render backend: through the scene
+        // builder a scroll waited behind each scene being built (12-14 ms each on Wikipedia on the Pixel)
+        transaction.skip_scene_builder();
         if dynamic_properties_updated {
             self.add_dynamic_properties_to_transaction(&mut transaction);
         }
@@ -1182,6 +1194,9 @@ impl Painter {
 
     pub(crate) fn update_images(&mut self, updates: SmallVec<[ImageUpdate; 1]>) {
         let mut txn = Transaction::new();
+        // NeoSymbian (browser GL10): a new picture behind an external image (an embedder's video frame) shows with a
+        // new frame alone: script doesn't rebuild the display list for it
+        let mut external = false;
         for update in updates {
             match update {
                 ImageUpdate::AddImage(key, description, data, is_animated_image) => {
@@ -1202,6 +1217,7 @@ impl Painter {
                     self.animation_image_cache.remove(&key);
                 },
                 ImageUpdate::UpdateImage(key, desc, data, epoch) => {
+                    external |= matches!(data, SerializableImageData::External(_));
                     if let Some(epoch) = epoch {
                         self.frame_delayer.update_image(key, epoch);
                     }
@@ -1235,6 +1251,8 @@ impl Painter {
 
             self.screenshot_taker
                 .prepare_screenshot_requests_for_render(&*self);
+        } else if external {
+            self.generate_frame(&mut txn, RenderReasons::ASYNC_IMAGE);
         }
 
         self.send_transaction(txn);
@@ -1574,6 +1592,9 @@ impl Painter {
     }
 
     pub(crate) fn handle_new_webrender_frame_ready(&self, repaint_needed: bool) {
+        if servo_config::pref!(paint_timing_log) {
+            paint_timing::ready();
+        }
         if repaint_needed {
             self.refresh_cursor()
         }
@@ -1745,7 +1766,7 @@ impl SceneBuilderHooks for BoostWebRenderThread {
 /// NeoSymbian (browser WB5b): paint timing on the debug log every 2 s while frames are painted (pref
 /// `paint_timing_log`): WebRender's update, the clear, the render, how many frames rasterized a tile, draw calls
 /// and the dirty area.
-mod paint_timing {
+pub(crate) mod paint_timing {
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
 
@@ -1759,6 +1780,82 @@ mod paint_timing {
         rasterized: u32,
         draw_calls: usize,
         dirty_px: u64,
+        /// NeoSymbian (browser GL7): the render's texture uploads (ms, MB) and its offscreen passes
+        upload_ms: f64,
+        upload_mb: f64,
+        targets: usize,
+        /// NeoSymbian (browser GL10): the frames that came with WebRender's frame stats, and their scene and frame
+        /// building (ms)
+        scene_ms: f64,
+        build_ms: f64,
+        built: u32,
+        /// NeoSymbian (browser GL10): frames asked of WebRender (by reason: scene, scroll/zoom, image, other), the
+        /// first one's time until a frame is ready, and from ready until the paint starts
+        asked: [u32; 4],
+        asked_at: Option<Instant>,
+        to_ready: Duration,
+        readies: u32,
+        ready_at: Option<Instant>,
+        to_paint: Duration,
+        paints_after_ready: u32,
+        /// NeoSymbian (browser GL11): batches of pending scroll events processed, and those that scrolled a node
+        scrolls: u32,
+        scrolled: u32,
+        /// NeoSymbian (browser GL12): batches whose point hit no node, and the last scrolled node's offset (page px,
+        /// kept across lines: a page at its end scrolls nothing more that way)
+        no_hit: u32,
+        scroll_y: f32,
+    }
+
+    /// A batch of pending scrolls processed: the offset of the node it scrolled, if any.
+    pub(crate) fn scroll(offset_y: Option<f32>) {
+        ACC.with_borrow_mut(|a| {
+            a.scrolls += 1;
+            if let Some(y) = offset_y {
+                a.scrolled += 1;
+                a.scroll_y = y;
+            }
+        });
+    }
+
+    pub(crate) fn scroll_hit_nothing() {
+        ACC.with_borrow_mut(|a| a.no_hit += 1);
+    }
+
+    pub(super) fn generated(reason: webrender_api::RenderReasons) {
+        use webrender_api::RenderReasons as R;
+        ACC.with_borrow_mut(|a| {
+            let i = if reason.contains(R::SCENE) {
+                0
+            } else if reason.contains(R::APZ) {
+                1
+            } else if reason.contains(R::ASYNC_IMAGE) {
+                2
+            } else {
+                3
+            };
+            a.asked[i] += 1;
+            a.asked_at.get_or_insert_with(Instant::now);
+        });
+    }
+
+    pub(super) fn ready() {
+        ACC.with_borrow_mut(|a| {
+            if let Some(t) = a.asked_at.take() {
+                a.to_ready += t.elapsed();
+                a.readies += 1;
+            }
+            a.ready_at.get_or_insert_with(Instant::now);
+        });
+    }
+
+    pub(super) fn painting() {
+        ACC.with_borrow_mut(|a| {
+            if let Some(t) = a.ready_at.take() {
+                a.to_paint += t.elapsed();
+                a.paints_after_ready += 1;
+            }
+        });
     }
 
     thread_local!(static ACC: RefCell<Acc> = RefCell::default());
@@ -1778,6 +1875,14 @@ mod paint_timing {
             if let Some(r) = results {
                 a.rasterized += r.did_rasterize_any_tile as u32;
                 a.draw_calls += r.stats.total_draw_calls;
+                a.upload_ms += r.stats.resource_upload_time;
+                a.upload_mb += r.stats.texture_upload_mb;
+                a.targets += r.stats.color_target_count + r.stats.alpha_target_count;
+                if r.stats.full_paint {
+                    a.scene_ms += r.stats.scene_build_time;
+                    a.build_ms += r.stats.frame_build_time;
+                    a.built += 1;
+                }
                 a.dirty_px += r
                     .dirty_rects
                     .iter()
@@ -1787,7 +1892,7 @@ mod paint_timing {
             if since.elapsed() >= Duration::from_secs(2) {
                 let n = a.frames.max(1);
                 println!(
-                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame",
+                    "paint: {} frames/{} ms: update {} render {} clear {} ms avg; rasterized {}, draws {}/frame, dirty {} kpx/frame; upload {:.1} ms {:.2} MB, targets {}/frame",
                     a.frames,
                     since.elapsed().as_millis(),
                     a.update.as_millis() / n as u128,
@@ -1796,8 +1901,32 @@ mod paint_timing {
                     a.rasterized,
                     a.draw_calls / n as usize,
                     a.dirty_px / u64::from(n) / 1000,
+                    a.upload_ms / f64::from(n),
+                    a.upload_mb / f64::from(n),
+                    a.targets / n as usize,
                 );
-                *a = Acc::default();
+                // NeoSymbian (browser GL11): a second line: the debug output cuts a line at 256 bytes
+                println!(
+                    "paint: scene {:.1} frame build {:.1} ms avg ({}); asked scene {} scroll {} image {} other {}; ask to ready {:.1} ms, ready to paint {:.1} ms; timer late {:.1} ms; scrolls {} applied {} ({} no hit, at y {:.0})",
+                    a.scene_ms / f64::from(a.built.max(1)),
+                    a.build_ms / f64::from(a.built.max(1)),
+                    a.built,
+                    a.asked[0],
+                    a.asked[1],
+                    a.asked[2],
+                    a.asked[3],
+                    a.to_ready.as_secs_f64() * 1000.0 / f64::from(a.readies.max(1)),
+                    a.to_paint.as_secs_f64() * 1000.0 / f64::from(a.paints_after_ready.max(1)),
+                    crate::refresh_driver::take_timer_late_ms(),
+                    a.scrolls,
+                    a.scrolled,
+                    a.no_hit,
+                    a.scroll_y,
+                );
+                *a = Acc {
+                    scroll_y: a.scroll_y,
+                    ..Acc::default()
+                };
             }
         });
     }
