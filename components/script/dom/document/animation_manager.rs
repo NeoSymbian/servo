@@ -258,12 +258,20 @@ impl AnimationManager {
             return;
         }
 
-        let updates = self
+        // NeoSymbian (browser GL5): only the images layout painted near the viewport move to their next frame; the
+        // others keep their frame (and catch up with the timeline once they come near)
+        let view = neo_view(window);
+        let mut off_screen = 0;
+        let updates: smallvec::SmallVec<[_; 1]> = self
             .animating_images
             .write()
             .node_to_state_map
             .values_mut()
             .filter_map(|state| {
+                if !neo_near(state.painted_rect, view) {
+                    off_screen += 1;
+                    return None;
+                }
                 if !state.update_frame_for_animation_timeline_value(now) {
                     return None;
                 }
@@ -287,9 +295,17 @@ impl AnimationManager {
                 }
             })
             .collect();
-        window
-            .paint_api()
-            .update_images(window.webview_id().into(), updates);
+        {
+            use std::sync::atomic::Ordering;
+            NEO_IMAGES_OFF_SCREEN.store(off_screen, Ordering::Relaxed);
+            NEO_IMAGE_FRAMES.fetch_add(updates.len() as u32, Ordering::Relaxed);
+        }
+        // NeoSymbian (browser GL5): no frame changed, nothing for WebRender (an empty update still made a frame)
+        if !updates.is_empty() {
+            window
+                .paint_api()
+                .update_images(window.webview_id().into(), updates);
+        }
 
         self.maybe_schedule_image_animation_update(window, now);
     }
@@ -308,7 +324,9 @@ impl AnimationManager {
                 script_thread.cancel_timer(current_timer_id);
             }
 
-            if let Some(duration) = self.duration_to_next_image_animation_frame(now) {
+            if let Some(duration) =
+                self.duration_to_next_image_animation_frame(now, neo_view(window))
+            {
                 let trusted_window = Trusted::new(window);
                 let timer_id = script_thread.schedule_timer(timers::TimerEventRequest {
                     callback: Box::new(move || {
@@ -322,13 +340,28 @@ impl AnimationManager {
         })
     }
 
-    fn duration_to_next_image_animation_frame(&self, now: f64) -> Option<Duration> {
-        self.animating_images
-            .read()
+    /// NeoSymbian (browser GL5): the next frame of an image near the viewport `view`; while one isn't, a look every
+    /// [`NEO_OFF_SCREEN_CHECK`] whether it came near (a scroll moves no image timer).
+    fn duration_to_next_image_animation_frame(
+        &self,
+        now: f64,
+        view: Option<[f32; 4]>,
+    ) -> Option<Duration> {
+        let images = self.animating_images.read();
+        let near = images
             .node_to_state_map
             .values()
+            .filter(|state| neo_near(state.painted_rect, view))
             .filter_map(|state| state.duration_to_next_frame(now))
-            .min()
+            .min();
+        let far = images
+            .node_to_state_map
+            .values()
+            .any(|state| {
+                !neo_near(state.painted_rect, view) && state.duration_to_next_frame(now).is_some()
+            })
+            .then_some(NEO_OFF_SCREEN_CHECK);
+        near.into_iter().chain(far).min()
     }
 
     fn update_running_animations_presence(&self, window: &Window, new_value: bool) {
@@ -796,6 +829,39 @@ fn root_node_and_mark_as_having_animated(
 }
 
 /// NeoSymbian (browser GL13): requestAnimationFrame callbacks run since the last animating line.
+/// NeoSymbian (browser GL5): animated images away from the viewport at the last frame update, and the image frames
+/// shown since the last `script: animating` line.
+static NEO_IMAGES_OFF_SCREEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static NEO_IMAGE_FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// NeoSymbian (browser GL5): how often images away from the viewport are looked at again.
+const NEO_OFF_SCREEN_CHECK: Duration = Duration::from_millis(250);
+
+/// NeoSymbian (browser GL5): the viewport in the root scroll frame's content coordinates, grown by half its height
+/// above and below (`[x0, y0, x1, y1]`); `None` before layout knows the viewport.
+fn neo_view(window: &Window) -> Option<[f32; 4]> {
+    let size = window.viewport_details().size;
+    if size.width <= 0.0 || size.height <= 0.0 {
+        return None;
+    }
+    let scroll = window.neo_root_scroll_offset();
+    let margin = size.height / 2.0;
+    Some([
+        scroll.x - margin,
+        scroll.y - margin,
+        scroll.x + size.width + margin,
+        scroll.y + size.height + margin,
+    ])
+}
+
+/// NeoSymbian (browser GL5): whether an image painted at `rect` is near `view` (unknown places count as near).
+fn neo_near(rect: Option<[f32; 4]>, view: Option<[f32; 4]>) -> bool {
+    match (rect, view) {
+        (Some(r), Some(v)) => r[0] < v[2] && r[2] > v[0] && r[1] < v[3] && r[3] > v[1],
+        _ => true,
+    }
+}
+
 pub(crate) static NEO_RAF_CALLBACKS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
@@ -837,10 +903,12 @@ fn neo_animating_line<'a>(sets: impl Iterator<Item = &'a ElementAnimationSet>, i
     names.dedup();
     names.truncate(6);
     println!(
-        "script: animating {} ({}), {} animated images, {} rAF callbacks in {} ms",
+        "script: animating {} ({}), {} animated images ({} off screen, {} frames shown), {} rAF callbacks in {} ms",
         running,
         names.join(" "),
         images,
+        NEO_IMAGES_OFF_SCREEN.load(Ordering::Relaxed),
+        NEO_IMAGE_FRAMES.swap(0, Ordering::Relaxed),
         NEO_RAF_CALLBACKS.swap(0, Ordering::Relaxed),
         since.as_millis()
     );

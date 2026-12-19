@@ -70,6 +70,12 @@ pub(crate) struct PipelineDetails {
     /// Note: This does not manage animations and transitions from CSS or for user input
     /// interaction.
     pub animations: PipelineAnimations,
+
+    /// NeoSymbian (browser GL5): the last display list's payload (its hash and length), and its CSS-animated values,
+    /// sent as WebRender dynamic properties with every transaction that resets them
+    pub neo_display_list: Option<(u64, usize)>,
+    pub neo_transforms: Vec<(u64, [f32; 16])>,
+    pub neo_floats: Vec<(u64, f32)>,
 }
 
 impl PipelineDetails {
@@ -100,6 +106,9 @@ impl PipelineDetails {
             exited: PipelineExitSource::empty(),
             display_list_epoch: None,
             animations: Default::default(),
+            neo_display_list: None,
+            neo_transforms: Vec::new(),
+            neo_floats: Vec::new(),
         }
     }
 
